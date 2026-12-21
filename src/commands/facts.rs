@@ -97,17 +97,8 @@ pub fn standing(checkout: &Checkout, branch: &str) -> Result<Standing, CannotTel
 /// question never costs a walk over a worktree's build directories.
 fn committed(wt: &Path, commit: &str) -> Result<CommitTime, CannotTell> {
     let found = Git::at(wt, ["show", "--no-patch", "--format=%cI %ct", commit]).probe(wt)?;
-    let found = shown(&found);
-    match found.split_once(' ') {
-        Some((iso, unix)) if !iso.is_empty() => {
-            if let Ok(unix) = unix.parse() {
-                return Ok(CommitTime {
-                    iso: iso.to_owned(),
-                    unix,
-                });
-            }
-        }
-        _ => {}
+    if let Some(time) = commit_time(&shown(&found)) {
+        return Ok(time);
     }
     Err(CannotTell::new(format!(
         "worktree: cannot inspect {}: git show gave {found:?} for the date of {commit}",
@@ -151,6 +142,19 @@ fn counts(wt: &Path, other: &str) -> Result<Counts, CannotTell> {
             wt.display()
         ))),
     }
+}
+
+/// Parses `%cI %ct`: both parts, or nothing, so that a date git did not print is never
+/// shown as one.
+fn commit_time(shown: &str) -> Option<CommitTime> {
+    let (iso, unix) = shown.split_once(' ')?;
+    if iso.is_empty() {
+        return None;
+    }
+    Some(CommitTime {
+        iso: iso.to_owned(),
+        unix: unix.parse().ok()?,
+    })
 }
 
 /// The commit HEAD points at, or `None` on an unborn branch.
@@ -275,6 +279,23 @@ mod tests {
     impl Changes {
         fn none(&self) -> bool {
             *self == Self::default()
+        }
+    }
+
+    #[test]
+    fn a_commit_time_needs_both_its_date_and_its_seconds() {
+        let time = commit_time("2024-06-01T12:00:00Z 1717243200").expect("both parts");
+        assert_eq!(
+            (time.iso.as_str(), time.unix),
+            ("2024-06-01T12:00:00Z", 1_717_243_200)
+        );
+        for broken in [
+            " 1717243200",
+            "2024-06-01T12:00:00Z",
+            "2024-06-01T12:00:00Z x",
+            "",
+        ] {
+            assert!(commit_time(broken).is_none(), "{broken:?}");
         }
     }
 

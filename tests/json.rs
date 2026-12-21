@@ -486,6 +486,38 @@ fn without_a_remote_the_local_default_branch_decides_landed() {
     assert_eq!(status_row(&repo.worktree())["landed"], true);
 }
 
+// A candidate for the default branch that names no ref is passed over, never taken and
+// never a reason to give up: the next one decides.
+#[test]
+fn a_remote_head_naming_a_branch_that_is_not_there_gives_way_to_the_local_default() {
+    let repo = Repo::with_origin("default-dangling");
+    repo.commit_in_worktree("work");
+    let main = repo.main();
+    git_in(
+        &main,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/gone",
+        ],
+    );
+    git_in(&main, &["merge", "-q", "--ff-only", "work"]);
+    let row = status_row(&repo.worktree());
+    assert_eq!(row["verdict"], "removable", "{row}");
+    assert_eq!(row["landed"], true, "local main decides: {row}");
+    assert_eq!(row["ahead_behind"]["default"], counts(0, 0), "{row}");
+}
+
+#[test]
+fn a_configured_default_branch_that_does_not_exist_gives_way_to_main() {
+    let repo = Repo::new("default-configured-missing");
+    git_in(&repo.main(), &["config", "init.defaultBranch", "trunk"]);
+    repo.commit_in_worktree("work");
+    let row = status_row(&repo.worktree());
+    assert_eq!(row["landed"], false, "{row}");
+    assert_eq!(row["ahead_behind"]["default"], counts(1, 0), "{row}");
+}
+
 #[test]
 fn landed_is_null_on_the_default_branch_itself() {
     let repo = Repo::with_origin("landed-default");
