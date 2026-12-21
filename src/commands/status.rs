@@ -17,7 +17,7 @@ use crate::paths::{self, cannot_read};
 use crate::placement;
 use crate::say;
 use crate::submodules;
-use crate::worktree::{LinkedWorktree, parent_of};
+use crate::worktree::{Checkout, LinkedWorktree, parent_of};
 
 /// The rules `worktree remove` applies with no options.
 const PLAIN_REMOVE: Rules = Rules {
@@ -141,32 +141,45 @@ fn unreadable_row(path: &Path, reasons: Vec<Reason>) -> Row {
     }
 }
 
+/// A checkout's facts are read whether or not it may be removed: the main checkout is
+/// refused as a whole, and still shows its branch and state.
 fn row_for_live(path: &Path) -> Row {
-    let worktree = match LinkedWorktree::resolve(path) {
-        Ok(worktree) => worktree,
+    let checkout = match Checkout::resolve(path) {
+        Ok(checkout) => checkout,
         Err(stop) => {
             let mut row = unreadable_row(path, Reason::all(&stop));
             row.verdict = Verdict::of(&stop);
             return row;
         }
     };
-    let wt = &worktree.path;
-    let branch = Git::at(wt, ["branch", "--show-current"])
-        .probe(wt)
+    let wt = checkout.path.clone();
+    let main_checkout = checkout.main_checkout.clone();
+    let branch = Git::at(&wt, ["branch", "--show-current"])
+        .probe(&wt)
         .map(|name| shown(&name));
-    let merged = branch
-        .as_ref()
-        .ok()
-        .map(|name| merged_state(&worktree, name));
+    let dirty = guard::status(&wt).map(|dirty| !dirty.is_empty()).ok();
+    let unpushed = holds_unpushed(&checkout.gitdir).ok();
+    let in_use = in_use::holders(&wt).ok();
+    let (locked, merged, answer) = match checkout.linked() {
+        Ok(worktree) => (
+            guard::lock_reason(&worktree),
+            branch
+                .as_ref()
+                .ok()
+                .and_then(|name| merged_state(&worktree, name).ok()),
+            verdict_of(&worktree),
+        ),
+        // The main checkout is never locked, and has no branch removal could delete.
+        Err(stop) => (Ok(None), Some(Merged::NoBranch), Err(stop)),
+    };
     let facets = Facets {
-        dirty: guard::status(wt).map(|dirty| !dirty.is_empty()).ok(),
-        unpushed: holds_unpushed(&worktree).ok(),
-        in_use: in_use::holders(wt).ok(),
-        locked: guard::lock_reason(&worktree),
-        merged: merged.and_then(Result::ok),
+        dirty,
+        unpushed,
+        in_use,
+        locked,
+        merged,
         branch_known: branch.is_ok(),
     };
-    let answer = verdict_of(&worktree);
     let (verdict, reasons) = settle(answer, &facets);
     let Facets {
         dirty,
@@ -178,7 +191,7 @@ fn row_for_live(path: &Path) -> Row {
     } = facets;
     Row {
         path: wt.display().to_string(),
-        repo: Some(worktree.main_checkout.display().to_string()),
+        repo: Some(main_checkout.display().to_string()),
         branch: branch.ok().filter(|name| !name.is_empty()),
         dirty,
         unpushed,
@@ -240,8 +253,8 @@ fn settle(answer: Outcome, facets: &Facets) -> (Verdict, Vec<Reason>) {
     }
 }
 
-fn holds_unpushed(worktree: &LinkedWorktree) -> Result<bool, CannotTell> {
-    for clone in submodules::module_gitdirs(&worktree.gitdir)? {
+fn holds_unpushed(gitdir: &Path) -> Result<bool, CannotTell> {
+    for clone in submodules::module_gitdirs(gitdir)? {
         if !submodules::unpushed(&clone)?.is_empty() {
             return Ok(true);
         }
