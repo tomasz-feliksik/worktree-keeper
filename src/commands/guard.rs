@@ -25,7 +25,7 @@ use crate::git::{Git, flag, records, shown, trimmed, trimmed_path};
 use crate::in_use;
 use crate::outcome::{CannotTell, Checks, Outcome, RefusalKind, Stop};
 use crate::paths::{self, cannot_read};
-use crate::say::{Sink, say};
+use crate::say::{self, Sink, say};
 use crate::submodules::{self, nested_in};
 use crate::temp::TempFile;
 use crate::worktree::LinkedWorktree;
@@ -273,7 +273,7 @@ fn refuse_locked(worktree: &LinkedWorktree) -> Outcome {
         return Ok(());
     };
     let wt = &worktree.path;
-    Err(Stop::refused_as(
+    Err(Stop::refused_fixable(
         RefusalKind::Locked,
         format!(
             "{} is locked ({}) — release it with 'worktree unlock {}' once nothing depends on it",
@@ -285,6 +285,7 @@ fn refuse_locked(worktree: &LinkedWorktree) -> Outcome {
             },
             wt.display()
         ),
+        format!("worktree unlock {}", say::shell_word(wt)),
     ))
 }
 

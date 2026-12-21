@@ -78,8 +78,13 @@ impl RefusalKind {
 /// not run.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Finding {
-    /// The tool looked, and the answer is no.
-    Refused { kind: RefusalKind, message: String },
+    /// The tool looked, and the answer is no. `fix` is the one command that resolves it,
+    /// when there is one; when resolving it means choosing, it is `None`.
+    Refused {
+        kind: RefusalKind,
+        message: String,
+        fix: Option<String>,
+    },
     /// The tool could not look.
     CannotTell(CannotTell),
 }
@@ -91,6 +96,15 @@ impl Finding {
         match self {
             Self::Refused { kind, .. } => kind.name(),
             Self::CannotTell(_) => "could_not_check",
+        }
+    }
+
+    /// The one command that resolves this finding, if there is one.
+    #[must_use]
+    pub fn fix(&self) -> Option<&str> {
+        match self {
+            Self::Refused { fix, .. } => fix.as_deref(),
+            Self::CannotTell(_) => None,
         }
     }
 
@@ -198,6 +212,16 @@ impl Stop {
         Self::Found(Findings::one(Finding::Refused {
             kind,
             message: format!("worktree: {reason}"),
+            fix: None,
+        }))
+    }
+
+    /// A refusal that one command resolves, with no choice to make: `fix` is that command.
+    pub fn refused_fixable(kind: RefusalKind, reason: impl fmt::Display, fix: String) -> Self {
+        Self::Found(Findings::one(Finding::Refused {
+            kind,
+            message: format!("worktree: {reason}"),
+            fix: Some(fix),
         }))
     }
 

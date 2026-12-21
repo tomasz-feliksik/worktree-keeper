@@ -58,6 +58,22 @@ fn write_line(line: &OsStr) -> io::Result<()> {
 }
 
 /// A line for a person reading a question's answer, with no `worktree:` prefix.
+/// `path` as one shell word, quoted only when it needs to be, for a command a person or
+/// an agent will run.
+#[must_use]
+pub fn shell_word(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    let plain = !text.is_empty()
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"/._-+:,@%=".contains(&byte));
+    if plain {
+        text.into_owned()
+    } else {
+        format!("'{}'", text.replace('\'', "'\\''"))
+    }
+}
+
 pub fn print_text_line(line: &str) {
     drop(writeln!(io::stdout(), "{line}"));
 }
@@ -70,4 +86,34 @@ pub fn print_json(document: &impl Serialize) -> Result<(), Stop> {
         .map_err(|error| error.to_string())
         .and_then(|()| writeln!(stdout).map_err(|error| error.to_string()))
         .map_err(|error| Stop::refused(format!("cannot print the answer: {error}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    /// What `sh` makes of `word`: the path it would hand a command.
+    fn through_a_shell(word: &str) -> String {
+        let output = Command::new("sh")
+            .args(["-c", &format!("printf %s {word}")])
+            .output()
+            .unwrap();
+        String::from_utf8(output.stdout).unwrap()
+    }
+
+    #[test]
+    fn a_shell_word_reaches_a_command_as_the_path_it_names() {
+        for path in [
+            "/home/me/wt",
+            "/home/me/my worktree",
+            "/tmp/it's here",
+            "/tmp/$HOME and `date`",
+            "/tmp/a\"b",
+        ] {
+            let word = shell_word(Path::new(path));
+            assert_eq!(through_a_shell(&word), path, "{word}");
+        }
+        assert_eq!(shell_word(Path::new("/home/me/wt")), "/home/me/wt");
+    }
 }
