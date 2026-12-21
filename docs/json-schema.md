@@ -133,6 +133,11 @@ tree test. The default branch is the remote's, as last fetched: the target of `r
 `master`, the first that exists. Nothing is fetched, so `landed` is as fresh as the last fetch. A branch pushed to its
 upstream and never merged shows `merged: true` and `landed: false`: removal would not lose it, and it has not landed.
 
+`unpushed` is about submodules only: it is true when a submodule clone of this worktree holds commits no remote has,
+which removing the worktree would lose. A branch's own commits that its upstream lacks are counted in
+`ahead_behind.upstream.ahead`, and a branch with no upstream at all shows `ahead_behind.upstream: null`; whether its
+work is safe anywhere is `landed`, or `merged` for what removal would delete.
+
 `changes` counts what `dirty` saw, from the same `git status` call, so the same rules decide both: untracked files count
 whatever `status.showUntrackedFiles` says, and an edit hidden by `skip-worktree` or `assume-unchanged` counts as
 `unstaged`. `staged` and `unstaged` count paths with a change in the index and in the working tree, and a path changed
@@ -183,3 +188,22 @@ virtualenv, a build directory, a path-keyed approval) is the caller's step. An e
 | `null`             | empty       | 0    | Already there; nothing changed                                                                                                                                 |
 | `null`             | one or more | 1    | Refused before anything changed: `main_worktree`, or each of `locked`, `in_use`, `destination_exists` that applies, in that order                              |
 | `null`             | one entry   | 3    | `could_not_check`. Before the move: nothing changed. After it: the worktree may be at the new path, and the message names it and where both snapshots are kept |
+
+## For agents
+
+- **One call holds the picture.** `worktree status --json`, run anywhere in the repository, lists the main checkout and
+  every linked worktree with every fact the text view shows. There is nothing to gain from parsing the text view or
+  calling `git` per worktree.
+- **Act on `verdict`, `kind` and `fix`, never on `message`.** `message` is for people and its wording changes. A `kind`
+  you do not know is a refusal. A `fix` that is a string is a command to run as it stands; `null` means resolving the
+  reason is a choice, which `message` describes.
+- **`refused` beats `unknown` beats `removable`.** A worktree is `removable` only when every check ran and none refused.
+  Several reasons can stand together; they are listed in the order the checks run.
+- **`null` is either "does not apply" or "could not be read", and the verdict tells them apart.** A row whose verdict is
+  not `unknown` read everything it shows, so each of its `null`s does not apply, for the reason given beside the field
+  above. In an `unknown` row a `null` may be either, and a `could_not_check` reason names what failed. Never read a
+  `null` as `false` or `0`.
+- **Nothing is fetched.** `landed`, `ahead_behind` and `upstream_gone` are as fresh as the repository's last fetch;
+  fetch first when that matters.
+- **Exit statuses carry the same answer.** `status` exits 0 when every worktree was read, refusals included, and 3 when
+  any is `unknown`; `check` exits 0, 1 or 3 with its verdict.
