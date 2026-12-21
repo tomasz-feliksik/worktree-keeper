@@ -623,3 +623,30 @@ fn an_edit_git_status_hides_is_counted_as_unstaged() {
     assert_eq!(row["dirty"], true, "{row}");
     assert_eq!(row["changes"], changes(0, 1, 0, 0), "{row}");
 }
+
+#[test]
+fn last_commit_is_the_committer_date_of_head() {
+    let repo = Repo::new("last-commit");
+    let wt = repo.worktree();
+    let expected = git_in(&wt, &["log", "-1", "--format=%cI", "HEAD"]);
+    let row = status_row(&wt);
+    assert_eq!(row["last_commit"], expected.as_str(), "{row}");
+    assert_eq!(status_row(&repo.main())["last_commit"], expected.as_str());
+}
+
+#[test]
+fn last_commit_is_null_on_an_unborn_branch() {
+    let repo = Repo::new("unborn");
+    git_in(
+        &repo.main(),
+        &[
+            "worktree", "add", "-q", "--orphan", "-b", "fresh", "../fresh",
+        ],
+    );
+    let row = status_row(&repo.dir.join("fresh"));
+    assert_eq!(row["last_commit"], Value::Null, "{row}");
+    assert!(
+        row["ahead_behind"].is_object(),
+        "where the work stands was read: {row}"
+    );
+}
