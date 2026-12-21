@@ -319,3 +319,18 @@ fn status_names_every_reason_with_the_unmerged_branch_last() {
         .collect();
     assert_eq!(kinds, ["dirty", "unmerged_branch"], "{json}");
 }
+
+#[test]
+fn status_of_the_main_checkout_names_its_branch_and_state() {
+    let repo = Repo::new("main-row");
+    let output = worktree(&["status", "--json"], &repo.main());
+    let json = document(&output);
+    assert_eq!(output.status.code(), Some(0), "{json}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let row = &json["worktrees"][0];
+    assert_eq!(row["branch"], "main", "{json}");
+    assert_eq!(row["dirty"], false, "{json}");
+    assert_eq!(row["unpushed"], false, "{json}");
+    assert_eq!(row["verdict"], "refused");
+    assert_eq!(row["reasons"][0]["kind"], "main_worktree");
+}
