@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::commands::check::{Format, Reason, SCHEMA_VERSION, Verdict};
-use crate::commands::facts::{self, AheadBehind};
+use crate::commands::facts::{self, AheadBehind, Changes};
 use crate::commands::guard::{self, OwnChanges, Rules, RunningProcesses};
 use crate::commands::remove::{Merged, merged_state, on_default_branch, refuse_unmerged_branch};
 use crate::commands::sweep;
@@ -39,6 +39,7 @@ struct Row {
     repo: Option<String>,
     branch: Option<String>,
     dirty: Option<bool>,
+    changes: Option<Changes>,
     unpushed: Option<bool>,
     merged: Option<bool>,
     landed: Option<bool>,
@@ -152,6 +153,7 @@ fn unreadable_row(path: &Path, role: Role, reasons: Vec<Reason>) -> Row {
         repo: None,
         branch: None,
         dirty: None,
+        changes: None,
         unpushed: None,
         merged: None,
         landed: None,
@@ -186,7 +188,10 @@ fn row_for_live(path: &Path) -> Row {
     let branch = Git::at(&wt, ["branch", "--show-current"])
         .probe(&wt)
         .map(|name| shown(&name));
-    let dirty = guard::status(&wt).map(|dirty| !dirty.is_empty()).ok();
+    // One `git status`, so `dirty` and `changes` cannot disagree.
+    let status = guard::status(&wt).ok();
+    let dirty = status.as_ref().map(|found| !found.is_empty());
+    let changes = status.as_deref().map(facts::changes);
     let unpushed = holds_unpushed(&checkout.gitdir).ok();
     let in_use = in_use::holders(&wt).ok();
     let standing = branch
@@ -229,6 +234,7 @@ fn row_for_live(path: &Path) -> Row {
         repo: Some(main_checkout.display().to_string()),
         branch: branch.ok().filter(|name| !name.is_empty()),
         dirty,
+        changes,
         unpushed,
         merged: match merged {
             Some(Merged::Yes | Merged::Integrated) => Some(true),
