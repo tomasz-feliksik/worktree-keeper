@@ -45,6 +45,7 @@ struct Row {
     landed: Option<bool>,
     ahead_behind: Option<AheadBehind>,
     upstream_gone: Option<bool>,
+    last_commit: Option<String>,
     locked: Option<String>,
     in_use: Option<Vec<ProcessRow>>,
     verdict: Verdict,
@@ -159,6 +160,7 @@ fn unreadable_row(path: &Path, role: Role, reasons: Vec<Reason>) -> Row {
         landed: None,
         ahead_behind: None,
         upstream_gone: None,
+        last_commit: None,
         locked: None,
         in_use: None,
         verdict: Verdict::Unknown,
@@ -245,6 +247,9 @@ fn row_for_live(path: &Path) -> Row {
         upstream_gone: standing
             .as_ref()
             .and_then(|standing| standing.upstream_gone),
+        last_commit: standing
+            .as_ref()
+            .and_then(|standing| standing.last_commit.clone()),
         ahead_behind: standing.map(|standing| standing.ahead_behind),
         locked: locked.ok().flatten(),
         in_use: in_use.map(|holders| holders.into_iter().map(ProcessRow::from).collect()),
