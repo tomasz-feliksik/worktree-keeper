@@ -180,7 +180,7 @@ fn refuse_what_a_move_breaks(worktree: &LinkedWorktree, to: &Path) -> Outcome {
 fn refuse_locked(worktree: &LinkedWorktree) -> Outcome {
     let wt = &worktree.path;
     if let Some(reason) = guard::lock_reason(worktree)? {
-        return Err(Stop::refused_as(
+        return Err(Stop::refused_fixable(
             RefusalKind::Locked,
             format!(
                 "{} is locked ({}), so it was not moved — release it with 'worktree unlock {}' once nothing depends on where it is",
@@ -192,6 +192,7 @@ fn refuse_locked(worktree: &LinkedWorktree) -> Outcome {
                 },
                 wt.display()
             ),
+            format!("worktree unlock {}", say::shell_word(wt)),
         ));
     }
     Ok(())

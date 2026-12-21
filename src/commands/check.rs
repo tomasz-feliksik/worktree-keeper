@@ -37,6 +37,8 @@ impl Verdict {
 pub struct Reason {
     pub kind: String,
     pub message: String,
+    /// The one command that resolves it, or `None` when resolving it means choosing.
+    pub fix: Option<String>,
 }
 
 impl Reason {
@@ -51,13 +53,17 @@ impl Reason {
 
     #[must_use]
     pub fn of(finding: &Finding) -> Self {
-        Self::new(finding.kind_name(), &finding.to_string())
+        Self {
+            fix: finding.fix().map(str::to_owned),
+            ..Self::new(finding.kind_name(), &finding.to_string())
+        }
     }
 
     fn new(kind: &str, message: &str) -> Self {
         Self {
             kind: kind.to_owned(),
             message: message.trim_start_matches("worktree: ").to_owned(),
+            fix: None,
         }
     }
 }

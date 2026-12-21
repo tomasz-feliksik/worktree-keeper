@@ -30,7 +30,7 @@ if it holds U+FFFD. A usage error (exit 2) is reported by `clap` and produces no
   "schema_version": 1,
   "path": "/home/me/worktrees/repo/feat-x",
   "verdict": "refused",
-  "reasons": [{ "kind": "dirty", "message": "… has uncommitted changes …" }]
+  "reasons": [{ "kind": "dirty", "message": "… has uncommitted changes …", "fix": null }]
 }
 ```
 
@@ -40,28 +40,32 @@ order they run: `locked`, `in_use`, `dirty`, `detached_commits`, `dirty_submodul
 check that needs what another could not read is skipped, and the one that could not read it is named. `reasons` is empty
 only when the verdict is `removable`. `message` is for people; act on `kind`.
 
+`fix` is always present. It is a command when one command resolves the reason with no choice to make, and `null` when
+resolving it means choosing: commit or discard changes, merge or keep a branch, wait for a process or stop it. It is
+never a guess. A path in it is quoted for a POSIX shell when it needs to be.
+
 A refusal outranks a check that could not run: one "no" settles the answer, so the verdict is `refused` and the exit 1,
 and the `could_not_check` entry stays listed beside it. The verdict is `unknown` only when no entry refuses.
 
-| `kind`                 | Means                                                                         |
-| ---------------------- | ----------------------------------------------------------------------------- |
-| `not_a_directory`      | The path is not a directory                                                   |
-| `main_worktree`        | The path is the main checkout, which is never removable                       |
-| `locked`               | `git worktree lock` holds it                                                  |
-| `in_use`               | A process has its working directory inside it                                 |
-| `dirty`                | It has uncommitted changes                                                    |
-| `detached_commits`     | Its detached HEAD holds commits no branch, tag or remote does                 |
-| `submodule_pointer`    | A submodule is checked out or staged at a commit other than the one recorded  |
-| `dirty_submodule`      | A submodule has uncommitted changes. `--force` does not cover these           |
-| `unpushed_submodule`   | A submodule clone holds commits no remote has. `--force` does not cover these |
-| `stranded_differs`     | A stranded submodule's files differ from its recorded commit                  |
-| `stranded_untraceable` | A stranded submodule cannot be traced to a clone                              |
-| `still_populated`      | A submodule would still be populated after emptying                           |
-| `unmerged_branch`      | `status` only, and `remove`: its branch is not merged                         |
-| `destination_exists`   | `move` only: something is already at the destination                          |
-| `orphan`               | `status` only: its `.git` file leads nowhere                                  |
-| `could_not_check`      | Verdict `unknown`: a check could not run                                      |
-| `other`                | Anything else that refused                                                    |
+| `kind`                 | Means                                                                         | `fix`                    |
+| ---------------------- | ----------------------------------------------------------------------------- | ------------------------ |
+| `not_a_directory`      | The path is not a directory                                                   | `null`                   |
+| `main_worktree`        | The path is the main checkout, which is never removable                       | `null`                   |
+| `locked`               | `git worktree lock` holds it                                                  | `worktree unlock <path>` |
+| `in_use`               | A process has its working directory inside it                                 | `null`                   |
+| `dirty`                | It has uncommitted changes                                                    | `null`                   |
+| `detached_commits`     | Its detached HEAD holds commits no branch, tag or remote does                 | `null`                   |
+| `submodule_pointer`    | A submodule is checked out or staged at a commit other than the one recorded  | `null`                   |
+| `dirty_submodule`      | A submodule has uncommitted changes. `--force` does not cover these           | `null`                   |
+| `unpushed_submodule`   | A submodule clone holds commits no remote has. `--force` does not cover these | `null`                   |
+| `stranded_differs`     | A stranded submodule's files differ from its recorded commit                  | `null`                   |
+| `stranded_untraceable` | A stranded submodule cannot be traced to a clone                              | `null`                   |
+| `still_populated`      | A submodule would still be populated after emptying                           | `null`                   |
+| `unmerged_branch`      | `status` only, and `remove`: its branch is not merged                         | `null`                   |
+| `destination_exists`   | `move` only: something is already at the destination                          | `null`                   |
+| `orphan`               | `status` only: its `.git` file leads nowhere                                  | `null`                   |
+| `could_not_check`      | Verdict `unknown`: a check could not run                                      | `null`                   |
+| `other`                | Anything else that refused                                                    | `null`                   |
 
 ## `status --json [path]`
 
@@ -88,30 +92,30 @@ and the `could_not_check` entry stays listed beside it. The verdict is `unknown`
       "locked": null,
       "in_use": [{ "pid": 4242, "name": "claude" }],
       "verdict": "refused",
-      "reasons": [{ "kind": "in_use", "message": "…" }]
+      "reasons": [{ "kind": "in_use", "message": "…", "fix": null }]
     }
   ]
 }
 ```
 
-| Field           | Type                         | `null` means                                                     |
-| --------------- | ---------------------------- | ---------------------------------------------------------------- |
-| `role`          | string                       | Never null: `main`, `linked` or `orphan`                         |
-| `path`          | string                       | Never null                                                       |
-| `repo`          | string or null               | Could not be read                                                |
-| `branch`        | string or null               | Detached, or could not be read                                   |
-| `dirty`         | boolean or null              | Could not be read                                                |
-| `changes`       | object or null               | Could not be read, or an orphan row                              |
-| `unpushed`      | boolean or null              | Could not be read                                                |
-| `merged`        | boolean or null              | Could not be read, there is no branch, or the main checkout      |
-| `landed`        | boolean or null              | Does not apply, or could not be read: see below                  |
-| `ahead_behind`  | object or null               | Could not be read, or an orphan row                              |
-| `upstream_gone` | boolean or null              | Detached, could not be read, or an orphan row                    |
-| `last_commit`   | string or null               | Unborn branch, could not be read, or an orphan row               |
-| `locked`        | string or null               | Not locked. A string is the lock's reason, and can be empty      |
-| `in_use`        | array or null                | Could not be read. An empty array means nothing is running there |
-| `verdict`       | as above                     | Never null. Any field that could not be read makes it `unknown`  |
-| `reasons`       | array of `{ kind, message }` | Never null                                                       |
+| Field           | Type                              | `null` means                                                     |
+| --------------- | --------------------------------- | ---------------------------------------------------------------- |
+| `role`          | string                            | Never null: `main`, `linked` or `orphan`                         |
+| `path`          | string                            | Never null                                                       |
+| `repo`          | string or null                    | Could not be read                                                |
+| `branch`        | string or null                    | Detached, or could not be read                                   |
+| `dirty`         | boolean or null                   | Could not be read                                                |
+| `changes`       | object or null                    | Could not be read, or an orphan row                              |
+| `unpushed`      | boolean or null                   | Could not be read                                                |
+| `merged`        | boolean or null                   | Could not be read, there is no branch, or the main checkout      |
+| `landed`        | boolean or null                   | Does not apply, or could not be read: see below                  |
+| `ahead_behind`  | object or null                    | Could not be read, or an orphan row                              |
+| `upstream_gone` | boolean or null                   | Detached, could not be read, or an orphan row                    |
+| `last_commit`   | string or null                    | Unborn branch, could not be read, or an orphan row               |
+| `locked`        | string or null                    | Not locked. A string is the lock's reason, and can be empty      |
+| `in_use`        | array or null                     | Could not be read. An empty array means nothing is running there |
+| `verdict`       | as above                          | Never null. Any field that could not be read makes it `unknown`  |
+| `reasons`       | array of `{ kind, message, fix }` | Never null                                                       |
 
 With no path, the first row is the repository's main checkout, from the main checkout and from a linked worktree alike.
 It shows its branch and state like any other row, with verdict `refused` and the reason `main_worktree`, because the

@@ -143,6 +143,7 @@ fn row_for_orphan(path: &Path) -> Row {
             "{} has a .git file whose gitdir is gone; inspect it by hand",
             path.display()
         ),
+        fix: None,
     };
     unreadable_row(path, Role::Orphan, vec![reason])
 }
