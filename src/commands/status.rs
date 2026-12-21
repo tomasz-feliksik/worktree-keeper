@@ -12,7 +12,7 @@ use crate::commands::remove::{Merged, merged_state, on_default_branch, refuse_un
 use crate::commands::sweep;
 use crate::git::{Git, shown};
 use crate::in_use::{self, Holder};
-use crate::outcome::{CannotTell, Finding, Outcome};
+use crate::outcome::{CannotTell, Checks, Finding, Outcome};
 use crate::paths::{self, cannot_read};
 use crate::placement;
 use crate::say;
@@ -217,12 +217,13 @@ impl Facets {
 
 /// What `worktree remove` with no options would say, short of acting.
 fn verdict_of(worktree: &LinkedWorktree) -> Outcome {
-    guard::assess(worktree, PLAIN_REMOVE).map(drop)?;
+    let mut checks = Checks::default();
+    checks.keep(guard::assess(worktree, PLAIN_REMOVE));
     // Removal keeps the default branch, so whether it is merged decides nothing.
-    if on_default_branch(worktree)? {
-        return Ok(());
+    if checks.keep(on_default_branch(worktree)) == Some(false) {
+        checks.keep(refuse_unmerged_branch(worktree));
     }
-    refuse_unmerged_branch(worktree).map(drop)
+    checks.finish()
 }
 
 /// A verdict can only be `removable` if everything shown beside it was read.

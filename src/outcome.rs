@@ -141,15 +141,13 @@ pub struct Checks {
 }
 
 impl Checks {
-    /// Keeps what a check found, and hands back what it read, if it read anything.
-    pub fn keep<T>(&mut self, outcome: Outcome<T>) -> Option<T> {
-        // Stub for worktree-keeper-24k.1: still keeps only the first finding.
-        match outcome {
+    /// Keeps what a check found, and hands back what it read, if it read anything. A check
+    /// that needs what this one read runs only on `Some`.
+    pub fn keep<T>(&mut self, outcome: Result<T, impl Into<Stop>>) -> Option<T> {
+        match outcome.map_err(Into::into) {
             Ok(value) => Some(value),
             Err(Stop::Found(findings)) => {
-                if self.found.is_empty() {
-                    self.found.extend(findings.0);
-                }
+                self.found.extend(findings.0);
                 None
             }
             Err(Stop::Usage(message)) => {
@@ -168,6 +166,16 @@ impl Checks {
             return Ok(());
         }
         Err(Stop::Found(Findings(self.found)))
+    }
+
+    /// What the checks read, once they found nothing. Every check that found nothing
+    /// read its answer, so `read` is then always there; if it is not, that is reported as
+    /// a check that could not run, never as success.
+    pub fn finish_with<T>(self, read: Option<T>) -> Outcome<T> {
+        self.finish()?;
+        read.ok_or_else(|| {
+            CannotTell::new("worktree: a check neither read its answer nor said why").into()
+        })
     }
 }
 
@@ -268,7 +276,7 @@ mod tests {
     #[test]
     fn a_refusal_outranks_a_check_that_could_not_run_and_both_are_named_in_order() {
         let mut checks = Checks::default();
-        checks.keep::<()>(Err(CannotTell::new("could not read").into()));
+        checks.keep::<()>(Err(CannotTell::new("could not read")));
         checks.keep::<()>(Err(Stop::refused_as(RefusalKind::Dirty, "changed")));
         let outcome = checks.finish();
         assert_eq!(kinds(&outcome), ["could_not_check", "dirty"]);
@@ -278,8 +286,8 @@ mod tests {
     #[test]
     fn checks_that_could_not_run_and_found_no_refusal_exit_three_naming_each() {
         let mut checks = Checks::default();
-        checks.keep::<()>(Err(CannotTell::new("first").into()));
-        checks.keep::<()>(Err(CannotTell::new("second").into()));
+        checks.keep::<()>(Err(CannotTell::new("first")));
+        checks.keep::<()>(Err(CannotTell::new("second")));
         let outcome = checks.finish();
         assert_eq!(kinds(&outcome), ["could_not_check", "could_not_check"]);
         assert_eq!(exit_status(&outcome), 3);
@@ -288,7 +296,7 @@ mod tests {
     #[test]
     fn checks_that_found_nothing_succeed_and_hand_back_what_they_read() {
         let mut checks = Checks::default();
-        assert_eq!(checks.keep(Ok(7)), Some(7));
+        assert_eq!(checks.keep(Ok::<_, Stop>(7)), Some(7));
         assert_eq!(checks.finish(), Ok(()));
     }
 

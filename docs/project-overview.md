@@ -110,6 +110,9 @@ worktree guard [--force] [--ignore-in-use] [path]     check, then clear metadata
 1. **`--force` covers only what the worktree itself holds:** its uncommitted changes, its unmerged branch and commits on
    its detached HEAD. Submodule changes and unpushed submodule commits are refused regardless.
 1. **"Cannot tell" is never "safe".** A check that could not run exits 3 and names the path.
+1. **A refusal names every reason.** `check`, `guard`, `remove`, `move` and `status` run every check and report each one
+   that refuses or could not run, in the order they run, so fixing one never reveals another that was already there. A
+   refusal outranks a check that could not run: the answer is no, and what could not be read is still named.
 1. **The guard never removes the worktree.**
 1. **Orphans are reported, never swept.** A `.git` file whose git directory is gone may sit beside work nothing else
    holds.

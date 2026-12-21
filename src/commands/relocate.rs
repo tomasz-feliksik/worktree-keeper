@@ -29,7 +29,7 @@ use crate::commands::check::{Format, Reason, SCHEMA_VERSION};
 use crate::commands::guard;
 use crate::git::{Git, flag, shown, trimmed_path};
 use crate::in_use;
-use crate::outcome::{CannotTell, Outcome, RefusalKind, Stop};
+use crate::outcome::{CannotTell, Checks, Outcome, RefusalKind, Stop};
 use crate::paths::{self, cannot_read};
 use crate::placement;
 use crate::say::{self, Sink, say};
@@ -168,7 +168,16 @@ fn is_same_place(from: &Path, to: &Path) -> Result<bool, CannotTell> {
 /// What a move would break, each refused with nothing changed. A process in the worktree
 /// would find every absolute path it holds gone; a lock is someone's claim on the
 /// worktree where it is.
+/// Every one is checked, so that a refusal names all of them.
 fn refuse_what_a_move_breaks(worktree: &LinkedWorktree, to: &Path) -> Outcome {
+    let mut checks = Checks::default();
+    checks.keep(refuse_locked(worktree));
+    checks.keep(refuse_in_use(&worktree.path));
+    checks.keep(refuse_existing(&worktree.path, to));
+    checks.finish()
+}
+
+fn refuse_locked(worktree: &LinkedWorktree) -> Outcome {
     let wt = &worktree.path;
     if let Some(reason) = guard::lock_reason(worktree)? {
         return Err(Stop::refused_as(
@@ -185,6 +194,10 @@ fn refuse_what_a_move_breaks(worktree: &LinkedWorktree, to: &Path) -> Outcome {
             ),
         ));
     }
+    Ok(())
+}
+
+fn refuse_in_use(wt: &Path) -> Outcome {
     let holders = in_use::holders(wt)?;
     if !holders.is_empty() {
         let named: Vec<_> = holders.iter().map(ToString::to_string).collect();
@@ -197,6 +210,10 @@ fn refuse_what_a_move_breaks(worktree: &LinkedWorktree, to: &Path) -> Outcome {
             ),
         ));
     }
+    Ok(())
+}
+
+fn refuse_existing(wt: &Path, to: &Path) -> Outcome {
     if paths::exists(to)? {
         return Err(Stop::refused_as(
             RefusalKind::DestinationExists,
