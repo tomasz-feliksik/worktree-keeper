@@ -12,7 +12,7 @@ use crate::commands::remove::{Merged, merged_state, on_default_branch, refuse_un
 use crate::commands::sweep;
 use crate::git::{Git, shown};
 use crate::in_use::{self, Holder};
-use crate::outcome::{CannotTell, Outcome, Stop};
+use crate::outcome::{CannotTell, Finding, Outcome};
 use crate::paths::{self, cannot_read};
 use crate::placement;
 use crate::say;
@@ -123,10 +123,10 @@ fn row_for_orphan(path: &Path) -> Row {
             path.display()
         ),
     };
-    unreadable_row(path, reason)
+    unreadable_row(path, vec![reason])
 }
 
-fn unreadable_row(path: &Path, reason: Reason) -> Row {
+fn unreadable_row(path: &Path, reasons: Vec<Reason>) -> Row {
     Row {
         path: path.display().to_string(),
         repo: None,
@@ -137,7 +137,7 @@ fn unreadable_row(path: &Path, reason: Reason) -> Row {
         locked: None,
         in_use: None,
         verdict: Verdict::Unknown,
-        reasons: vec![reason],
+        reasons,
     }
 }
 
@@ -145,7 +145,7 @@ fn row_for_live(path: &Path) -> Row {
     let worktree = match LinkedWorktree::resolve(path) {
         Ok(worktree) => worktree,
         Err(stop) => {
-            let mut row = unreadable_row(path, Reason::of(&stop));
+            let mut row = unreadable_row(path, Reason::all(&stop));
             row.verdict = Verdict::of(&stop);
             return row;
         }
@@ -228,15 +228,12 @@ fn verdict_of(worktree: &LinkedWorktree) -> Outcome {
 /// A verdict can only be `removable` if everything shown beside it was read.
 fn settle(answer: Outcome, facets: &Facets) -> (Verdict, Vec<Reason>) {
     match answer {
-        Err(stop) => (Verdict::of(&stop), vec![Reason::of(&stop)]),
+        Err(stop) => (Verdict::of(&stop), Reason::all(&stop)),
         Ok(()) if facets.any_unread() => (
             Verdict::Unknown,
-            vec![Reason {
-                kind: Stop::from(CannotTell::new(String::new()))
-                    .kind_name()
-                    .to_owned(),
-                message: "part of this worktree's state could not be read".to_owned(),
-            }],
+            vec![Reason::of(&Finding::CannotTell(CannotTell::new(
+                "part of this worktree's state could not be read",
+            )))],
         ),
         Ok(()) => (Verdict::Removable, Vec::new()),
     }
@@ -270,6 +267,7 @@ fn print_text(rows: &[Row]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::outcome::Stop;
 
     fn all_read() -> Facets {
         Facets {

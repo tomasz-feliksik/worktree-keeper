@@ -59,7 +59,7 @@ pub fn run(path: &Path, destination: Option<&Path>, format: Format) -> Outcome {
     let answer = relocate(path, destination);
     match format {
         Format::Json => {
-            let reasons: Vec<Reason> = answer.as_ref().err().map(Reason::of).into_iter().collect();
+            let reasons = answer.as_ref().err().map(Reason::all).unwrap_or_default();
             say::print_json(&Report {
                 schema_version: SCHEMA_VERSION,
                 moved: answer.as_ref().ok().cloned().flatten(),

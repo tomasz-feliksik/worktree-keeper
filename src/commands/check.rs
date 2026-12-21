@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::commands::guard::{self, Rules};
-use crate::outcome::{Outcome, Stop};
+use crate::outcome::{Finding, Outcome, Stop};
 use crate::say::{self, Sink, say};
 use crate::worktree::LinkedWorktree;
 
@@ -27,8 +27,8 @@ impl Verdict {
     #[must_use]
     pub fn of(stop: &Stop) -> Self {
         match stop {
-            Stop::Refused { .. } => Self::Refused,
-            Stop::CannotTell(_) | Stop::Usage(_) => Self::Unknown,
+            Stop::Found(findings) if findings.refuse() => Self::Refused,
+            Stop::Found(_) | Stop::Usage(_) => Self::Unknown,
         }
     }
 }
@@ -40,11 +40,24 @@ pub struct Reason {
 }
 
 impl Reason {
+    /// One reason for each finding, in the order found.
     #[must_use]
-    pub fn of(stop: &Stop) -> Self {
+    pub fn all(stop: &Stop) -> Vec<Self> {
+        match stop {
+            Stop::Found(findings) => findings.iter().map(Self::of).collect(),
+            Stop::Usage(message) => vec![Self::new("usage", message)],
+        }
+    }
+
+    #[must_use]
+    pub fn of(finding: &Finding) -> Self {
+        Self::new(finding.kind_name(), &finding.to_string())
+    }
+
+    fn new(kind: &str, message: &str) -> Self {
         Self {
-            kind: stop.kind_name().to_owned(),
-            message: stop.to_string().trim_start_matches("worktree: ").to_owned(),
+            kind: kind.to_owned(),
+            message: message.trim_start_matches("worktree: ").to_owned(),
         }
     }
 }
@@ -67,7 +80,7 @@ pub enum Format {
 pub fn run(path: &Path, rules: Rules, format: Format) -> Outcome {
     let (shown_path, answer) = assess(path, rules);
     if format == Format::Json {
-        let reasons: Vec<Reason> = answer.as_ref().err().map(Reason::of).into_iter().collect();
+        let reasons = answer.as_ref().err().map(Reason::all).unwrap_or_default();
         let verdict = answer
             .as_ref()
             .err()
