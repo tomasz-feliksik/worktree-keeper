@@ -83,7 +83,7 @@ fn delete_remote_spares_a_remote_branch_the_unborn_worktree_never_held() {
 fn an_unborn_worktree_with_untracked_or_staged_files_is_refused_as_dirty() {
     let s = Sandbox::with_project();
     let wt = unborn(&s, "fresh");
-    write(&format!("{}/draft", wt.path), "not yet committed");
+    write(format!("{}/draft", wt.path), "not yet committed");
     for state in ["untracked", "staged"] {
         if state == "staged" {
             s.git(&wt.path, &["add", "draft"]);
@@ -99,8 +99,30 @@ fn an_unborn_worktree_with_untracked_or_staged_files_is_refused_as_dirty() {
         assert_eq!(kinds, ["dirty"], "{state}: {row}");
         s.run_in(&s.main, &["remove", &wt.path]).rc(1);
         assert!(
-            exists(&format!("{}/draft", wt.path)),
+            exists(format!("{}/draft", wt.path)),
             "{state}: the file is gone"
         );
     }
+}
+
+// Only a branch with no ref is unborn. A branch that exists and still cannot be compared
+// is a check that could not run: unknown, and remove exits 3 with nothing touched.
+#[test]
+fn a_branch_that_exists_and_cannot_be_compared_is_still_could_not_check() {
+    let s = Sandbox::with_project();
+    let wt = s.worktree("work");
+    write(format!("{}/work", wt.path), "work");
+    s.git(&wt.path, &["add", "work"]);
+    s.git(&wt.path, &["commit", "-qm", "work"]);
+    s.git(&wt.path, &["push", "-q", "-u", "origin", "work"]);
+    // The upstream resolves, to an object the repository does not have.
+    write(
+        format!("{}/.git/refs/remotes/origin/work", s.main),
+        "1234567890123456789012345678901234567890\n",
+    );
+
+    let row = verdict(&s, &wt);
+    assert_eq!(row["verdict"], "unknown", "{row}");
+    s.run_in(&s.main, &["remove", &wt.path]).rc(3);
+    assert!(exists(&wt.path), "the worktree was removed");
 }

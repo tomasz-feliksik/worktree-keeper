@@ -6,7 +6,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use crate::commands::remove::{adds_nothing, is_default_branch, upstream_remote};
+use crate::commands::remove::{adds_nothing, is_default_branch, ref_exists, upstream_remote};
 use crate::git::{Git, shown};
 use crate::outcome::CannotTell;
 use crate::worktree::Checkout;
@@ -207,17 +207,6 @@ fn default_branch(main: &Path, branch: &str) -> Result<Option<String>, CannotTel
         }
     }
     Ok(None)
-}
-
-fn ref_exists(dir: &Path, reference: &str) -> Result<bool, CannotTell> {
-    match Git::at(dir, ["show-ref", "--verify", "--quiet", reference]).exit_code(dir)? {
-        Some(0) => Ok(true),
-        Some(1) => Ok(false),
-        _ => Err(CannotTell::new(format!(
-            "worktree: cannot inspect {}: git show-ref could not look up {reference}",
-            dir.display()
-        ))),
-    }
 }
 
 /// Whether `head` is on `default`: an ancestor of it, or squashed or rebased into it, by

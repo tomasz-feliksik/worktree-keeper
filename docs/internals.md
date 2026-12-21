@@ -299,6 +299,9 @@ one on 2026-11-05, when the suite was still shell. It has kept their names, and 
 | `check` takes optional locks, so it writes the index           | `check_changes_nothing`                                                |
 | `check` clears what `guard` clears                             | `check_changes_nothing`                                                |
 | A question fetches                                             | `a_question_never_fetches_or_writes`                                   |
+| An unborn branch reads as could not check                      | `an_unborn_clean_worktree_is_removable_and_leaves_no_branch_to_delete` |
+| `remove` detaches an unborn HEAD, or deletes its branch        | `an_unborn_clean_worktree_is_removable_and_leaves_no_branch_to_delete` |
+| Any failed `merge-base` reads as no branch                     | `a_branch_that_exists_and_cannot_be_compared_is_still_could_not_check` |
 | `merge-tree` writes into the repository's own object store     | `a_question_never_fetches_or_writes`                                   |
 | A process inside the worktree goes unnoticed                   | `in_use_refuses_and_names_the_process`                                 |
 | `--force` overrides the in-use check                           | `in_use_refuses_and_names_the_process`                                 |

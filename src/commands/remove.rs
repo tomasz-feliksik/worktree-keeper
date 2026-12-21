@@ -62,13 +62,19 @@ pub fn run(path: &Path, rules: Rules, fate: BranchFate) -> Outcome {
     }
     // Read before the branch goes: deleting it deletes its configuration too.
     let remote = upstream_remote(main, &branch)?;
+    // An unborn branch has a name and no ref. Read before anything is removed, so that a
+    // failure to read it leaves the worktree where it was.
+    let unborn = !branch.is_empty() && !ref_exists(main, &format!("refs/heads/{branch}"))?;
 
     let mut args: Vec<PathBuf> = vec!["worktree".into(), "remove".into()];
     if own_changes == OwnChanges::MayBeLost {
         args.push("--force".into());
     }
     args.push(wt.clone());
-    remove_or_restore(&worktree, cleared, &branch, || {
+    // The detach is there so the branch can be deleted afterwards; an unborn one has no
+    // commit to detach onto, and nothing to delete.
+    let detached_for_deletion = if unborn { "" } else { branch.as_str() };
+    remove_or_restore(&worktree, cleared, detached_for_deletion, || {
         Git::at(main, args).probe(wt).map(drop).map_err(Stop::from)
     })?;
     // No `git worktree prune`: `worktree remove` has already deleted this worktree's
@@ -83,6 +89,14 @@ pub fn run(path: &Path, rules: Rules, fate: BranchFate) -> Outcome {
         say(
             Sink::Stdout,
             "the worktree was detached; no branch to delete",
+        );
+        return Ok(());
+    }
+    if unborn {
+        // Nor on the remote: a branch there under this name never held this worktree's work.
+        say(
+            Sink::Stdout,
+            format_args!("branch {branch} has no commits yet; no branch to delete"),
         );
         return Ok(());
     }
@@ -187,9 +201,24 @@ pub fn merged_state(worktree: &LinkedWorktree, branch: &str) -> Result<Merged, C
                 Ok(Merged::No)
             }
         }
+        // An unborn branch names no commit, so there is nothing to compare, and nothing
+        // on it that removal could lose.
+        _ if !ref_exists(main, &format!("refs/heads/{branch}"))? => Ok(Merged::NoBranch),
         _ => Err(CannotTell::new(format!(
             "worktree: cannot inspect {}: git merge-base could not compare {branch} with {target}",
             main.display()
+        ))),
+    }
+}
+
+/// Whether `reference` names something: `false` is an answer, not a failure.
+pub fn ref_exists(dir: &Path, reference: &str) -> Result<bool, CannotTell> {
+    match Git::at(dir, ["show-ref", "--verify", "--quiet", reference]).exit_code(dir)? {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => Err(CannotTell::new(format!(
+            "worktree: cannot inspect {}: git show-ref could not look up {reference}",
+            dir.display()
         ))),
     }
 }

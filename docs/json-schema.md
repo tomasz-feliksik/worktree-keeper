@@ -98,24 +98,24 @@ and the `could_not_check` entry stays listed beside it. The verdict is `unknown`
 }
 ```
 
-| Field           | Type                              | `null` means                                                     |
-| --------------- | --------------------------------- | ---------------------------------------------------------------- |
-| `role`          | string                            | Never null: `main`, `linked` or `orphan`                         |
-| `path`          | string                            | Never null                                                       |
-| `repo`          | string or null                    | Could not be read                                                |
-| `branch`        | string or null                    | Detached, or could not be read                                   |
-| `dirty`         | boolean or null                   | Could not be read                                                |
-| `changes`       | object or null                    | Could not be read, or an orphan row                              |
-| `unpushed`      | boolean or null                   | Could not be read                                                |
-| `merged`        | boolean or null                   | Could not be read, there is no branch, or the main checkout      |
-| `landed`        | boolean or null                   | Does not apply, or could not be read: see below                  |
-| `ahead_behind`  | object or null                    | Could not be read, or an orphan row                              |
-| `upstream_gone` | boolean or null                   | Detached, could not be read, or an orphan row                    |
-| `last_commit`   | string or null                    | Unborn branch, could not be read, or an orphan row               |
-| `locked`        | string or null                    | Not locked. A string is the lock's reason, and can be empty      |
-| `in_use`        | array or null                     | Could not be read. An empty array means nothing is running there |
-| `verdict`       | as above                          | Never null. Any field that could not be read makes it `unknown`  |
-| `reasons`       | array of `{ kind, message, fix }` | Never null                                                       |
+| Field           | Type                              | `null` means                                                                  |
+| --------------- | --------------------------------- | ----------------------------------------------------------------------------- |
+| `role`          | string                            | Never null: `main`, `linked` or `orphan`                                      |
+| `path`          | string                            | Never null                                                                    |
+| `repo`          | string or null                    | Could not be read                                                             |
+| `branch`        | string or null                    | Detached, or could not be read                                                |
+| `dirty`         | boolean or null                   | Could not be read                                                             |
+| `changes`       | object or null                    | Could not be read, or an orphan row                                           |
+| `unpushed`      | boolean or null                   | Could not be read                                                             |
+| `merged`        | boolean or null                   | Could not be read, no branch or one with no commits yet, or the main checkout |
+| `landed`        | boolean or null                   | Does not apply, or could not be read: see below                               |
+| `ahead_behind`  | object or null                    | Could not be read, or an orphan row                                           |
+| `upstream_gone` | boolean or null                   | Detached, could not be read, or an orphan row                                 |
+| `last_commit`   | string or null                    | Unborn branch, could not be read, or an orphan row                            |
+| `locked`        | string or null                    | Not locked. A string is the lock's reason, and can be empty                   |
+| `in_use`        | array or null                     | Could not be read. An empty array means nothing is running there              |
+| `verdict`       | as above                          | Never null. Any field that could not be read makes it `unknown`               |
+| `reasons`       | array of `{ kind, message, fix }` | Never null                                                                    |
 
 With no path, the first row is the repository's main checkout, from the main checkout and from a linked worktree alike.
 It shows its branch and state like any other row, with verdict `refused` and the reason `main_worktree`, because the
