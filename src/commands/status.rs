@@ -393,4 +393,14 @@ mod tests {
         let unknown = settle(Err(CannotTell::new("?").into()), &all_read());
         assert_eq!(unknown.0, Verdict::Unknown);
     }
+
+    #[test]
+    fn a_refusal_beside_an_unread_fact_names_both_and_stays_refused() {
+        let mut facets = all_read();
+        facets.standing_known = false;
+        let (verdict, reasons) = settle(Err(Stop::refused("no")), &facets);
+        assert_eq!(verdict, Verdict::Refused);
+        let kinds: Vec<&str> = reasons.iter().map(|reason| reason.kind.as_str()).collect();
+        assert_eq!(kinds, ["other", "could_not_check"]);
+    }
 }
