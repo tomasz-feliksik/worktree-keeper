@@ -193,3 +193,86 @@ fn landed(checkout: &Checkout, head: &str, default: &str) -> Result<bool, Cannot
         ))),
     }
 }
+
+/// What is uncommitted in a checkout, counted by kind.
+#[derive(Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Changes {
+    pub staged: u64,
+    pub unstaged: u64,
+    pub untracked: u64,
+    pub conflicted: u64,
+}
+
+/// Counts the lines `guard::status` reports: `git status --porcelain` lines, and a
+/// `hidden: ` line for each edit git's flags hide. Every line counts somewhere, so the
+/// counts are all zero exactly when the worktree is clean. A line in a shape git is not
+/// documented to print counts as unstaged rather than as nothing.
+#[must_use]
+pub fn changes(status: &[u8]) -> Changes {
+    let mut found = Changes::default();
+    for line in status
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.is_empty())
+    {
+        match line {
+            [b'?', b'?', ..] => found.untracked += 1,
+            // Both sides of an unmerged path: DD, AU, UD, UA, DU, AA, UU.
+            [b'D', b'D' | b'U', ..] | [b'A', b'A' | b'U', ..] | [b'U', b'A' | b'D' | b'U', ..] => {
+                found.conflicted += 1;
+            }
+            [index, tree, b' ', ..] => {
+                let staged = *index != b' ';
+                let unstaged = *tree != b' ';
+                found.staged += u64::from(staged);
+                found.unstaged += u64::from(unstaged || !staged);
+            }
+            _ => found.unstaged += 1,
+        }
+    }
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    impl Changes {
+        fn none(&self) -> bool {
+            *self == Self::default()
+        }
+    }
+
+    #[test]
+    fn each_kind_of_status_line_is_counted_where_it_belongs() {
+        let status =
+            b"A  added\n M edited\nMM both\n?? loose\nUU fought\nAA both-added\nhidden: flagged\n";
+        assert_eq!(
+            changes(status),
+            Changes {
+                staged: 2,
+                unstaged: 3,
+                untracked: 1,
+                conflicted: 2,
+            }
+        );
+    }
+
+    #[test]
+    fn the_counts_are_zero_exactly_when_status_reports_nothing() {
+        assert!(changes(b"").none());
+        let lines: [&[u8]; 9] = [
+            b"A  a",
+            b" M a",
+            b"R  a -> b",
+            b"?? a",
+            b"UU a",
+            b"DU a",
+            b"hidden: a",
+            b"weird",
+            b"x",
+        ];
+        for line in lines {
+            assert!(!changes(line).none(), "{}", String::from_utf8_lossy(line));
+        }
+    }
+}
