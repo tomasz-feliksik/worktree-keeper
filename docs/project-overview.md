@@ -113,6 +113,11 @@ worktree guard [--force] [--ignore-in-use] [path]     check, then clear metadata
 1. **A refusal names every reason.** `check`, `guard`, `remove`, `move` and `status` run every check and report each one
    that refuses or could not run, in the order they run, so fixing one never reveals another that was already there. A
    refusal outranks a check that could not run: the answer is no, and what could not be read is still named.
+1. **A question never fetches or writes.** `status`, `list` and `check` leave refs, remote-tracking refs, objects, the
+   index, config and worktree registrations as they found them, `landed`, `ahead_behind` and `upstream_gone` included:
+   they are as fresh as the last fetch. The trees the squash test makes go to a scratch object directory. Where one of
+   them is already in the repository, git refreshes that object's timestamp instead of writing it, as it does so that
+   `gc` keeps an object it would have written; no object is added or changed.
 1. **The guard never removes the worktree.**
 1. **Orphans are reported, never swept.** A `.git` file whose git directory is gone may sit beside work nothing else
    holds.

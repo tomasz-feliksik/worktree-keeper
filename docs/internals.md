@@ -298,6 +298,8 @@ one on 2026-11-05, when the suite was still shell. It has kept their names, and 
 | A failed `direnv allow` fails provision                        | `provision_never_fails_its_caller`                                     |
 | `check` takes optional locks, so it writes the index           | `check_changes_nothing`                                                |
 | `check` clears what `guard` clears                             | `check_changes_nothing`                                                |
+| A question fetches                                             | `a_question_never_fetches_or_writes`                                   |
+| `merge-tree` writes into the repository's own object store     | `a_question_never_fetches_or_writes`                                   |
 | A process inside the worktree goes unnoticed                   | `in_use_refuses_and_names_the_process`                                 |
 | `--force` overrides the in-use check                           | `in_use_refuses_and_names_the_process`                                 |
 | The caller's own chain counts as a holder                      | `in_use_refuses_and_names_the_process`                                 |

@@ -593,3 +593,84 @@ fn status_shows_a_lock_as_its_reason_and_its_fix() {
         status.out
     );
 }
+
+// A question never fetches or writes: status, list and check leave the whole repository
+// as they found it, refs, remote-tracking refs, objects, index, config and worktree
+// registrations alike, while reading a branch with an upstream, a deleted upstream, a
+// detached HEAD, and commits that only the tree test can place. The remote has moved on
+// since the last fetch, so a fetch would show.
+#[test]
+fn a_question_never_fetches_or_writes() {
+    let s = Sandbox::with_project();
+    let (t, main) = (&s.t, &s.main);
+    let tracked = s.worktree("tracked");
+    s.commit_file(&tracked.path, "work", "w");
+    s.git(&tracked.path, &["push", "-q", "-u", "origin", "tracked"]);
+    s.commit_file(&tracked.path, "more", "m");
+    let gone = s.worktree("gone");
+    s.commit_file(&gone.path, "work", "w");
+    s.git(&gone.path, &["push", "-q", "-u", "origin", "gone"]);
+    s.git(&gone.path, &["push", "-q", "origin", "--delete", "gone"]);
+    let detached = s.worktree("detached");
+    s.git(&detached.path, &["switch", "-q", "--detach"]);
+    s.commit_file(&detached.path, "loose", "l");
+    // The default branch moves on where no worktree has it, so the tree test makes trees
+    // the repository does not hold yet; then it moves again, unfetched.
+    let seed = format!("{t}/project-seed");
+    s.commit_file(&seed, "elsewhere", "e");
+    s.git(&seed, &["push", "-q", "origin", "main"]);
+    s.git(main, &["fetch", "-q", "origin"]);
+    s.commit_file(&seed, "later", "l");
+    s.git(&seed, &["push", "-q", "origin", "main"]);
+
+    let watched = [
+        format!("{main}/.git"),
+        tracked.path.clone(),
+        gone.path.clone(),
+        detached.path.clone(),
+    ];
+    let watched: Vec<&str> = watched.iter().map(String::as_str).collect();
+    // An object's path is its content. git refreshes the timestamp of an object it would
+    // have written and finds it already has, so that gc keeps it: for objects, content is
+    // what is compared.
+    let state = || -> Vec<String> {
+        tree_state(&watched)
+            .into_iter()
+            .map(|entry| {
+                if entry.contains("/.git/objects") {
+                    let mut fields: Vec<&str> = entry.split(' ').collect();
+                    fields.remove(1);
+                    fields.join(" ")
+                } else {
+                    entry
+                }
+            })
+            .collect()
+    };
+    let before = state();
+    let refs = s.git(main, &["for-each-ref"]);
+    for args in [
+        vec!["status"],
+        vec!["status", "--json"],
+        vec!["list", "--json"],
+    ] {
+        s.run_in(main, &args).rc(0);
+        s.run_in(&tracked.path, &args).rc(0);
+    }
+    for wt in [&tracked, &gone, &detached] {
+        s.run(&["status", "--json", &wt.path]).rc(0);
+        let checked = s.run(&["check", "--json", &wt.path]);
+        assert!(checked.rc == 0 || checked.rc == 1, "{}", checked.err);
+    }
+    assert_eq!(s.git(main, &["for-each-ref"]), refs, "a ref moved");
+    let after = state();
+    let changed: Vec<&String> = before
+        .iter()
+        .filter(|entry| !after.contains(entry))
+        .chain(after.iter().filter(|entry| !before.contains(entry)))
+        .collect();
+    assert!(
+        changed.is_empty(),
+        "a question wrote to the repository: {changed:#?}"
+    );
+}
