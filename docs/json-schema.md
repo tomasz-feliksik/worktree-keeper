@@ -75,6 +75,7 @@ and the `could_not_check` entry stays listed beside it. The verdict is `unknown`
       "repo": "/home/me/code/repo",
       "branch": "feat/x",
       "dirty": false,
+      "changes": { "staged": 0, "unstaged": 0, "untracked": 0, "conflicted": 0 },
       "unpushed": false,
       "merged": true,
       "landed": false,
@@ -99,6 +100,7 @@ and the `could_not_check` entry stays listed beside it. The verdict is `unknown`
 | `repo`          | string or null               | Could not be read                                                |
 | `branch`        | string or null               | Detached, or could not be read                                   |
 | `dirty`         | boolean or null              | Could not be read                                                |
+| `changes`       | object or null               | Could not be read, or an orphan row                              |
 | `unpushed`      | boolean or null              | Could not be read                                                |
 | `merged`        | boolean or null              | Could not be read, there is no branch, or the main checkout      |
 | `landed`        | boolean or null              | Does not apply, or could not be read: see below                  |
@@ -124,6 +126,11 @@ tree test. The default branch is the remote's, as last fetched: the target of `r
 `<remote>` is the branch's own remote, or `origin`. Without one it is the local `init.defaultBranch`, `main` or
 `master`, the first that exists. Nothing is fetched, so `landed` is as fresh as the last fetch. A branch pushed to its
 upstream and never merged shows `merged: true` and `landed: false`: removal would not lose it, and it has not landed.
+
+`changes` counts what `dirty` saw, from the same `git status` call, so the same rules decide both: untracked files count
+whatever `status.showUntrackedFiles` says, and an edit hidden by `skip-worktree` or `assume-unchanged` counts as
+`unstaged`. `staged` and `unstaged` count paths with a change in the index and in the working tree, and a path changed
+in both counts in both; `conflicted` counts unmerged paths. `dirty` is true exactly when a count is not zero.
 
 `ahead_behind.default` counts the commits HEAD has that the default branch lacks (`ahead`) and the reverse (`behind`),
 against the same default branch as `landed`; it is `null` when there is no default branch or the branch is unborn.
