@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::commands::check::{Format, Reason, SCHEMA_VERSION, Verdict};
+use crate::commands::facts;
 use crate::commands::guard::{self, OwnChanges, Rules, RunningProcesses};
 use crate::commands::remove::{Merged, merged_state, on_default_branch, refuse_unmerged_branch};
 use crate::commands::sweep;
@@ -40,6 +41,7 @@ struct Row {
     dirty: Option<bool>,
     unpushed: Option<bool>,
     merged: Option<bool>,
+    landed: Option<bool>,
     locked: Option<String>,
     in_use: Option<Vec<ProcessRow>>,
     verdict: Verdict,
@@ -150,6 +152,7 @@ fn unreadable_row(path: &Path, role: Role, reasons: Vec<Reason>) -> Row {
         dirty: None,
         unpushed: None,
         merged: None,
+        landed: None,
         locked: None,
         in_use: None,
         verdict: Verdict::Unknown,
@@ -182,6 +185,10 @@ fn row_for_live(path: &Path) -> Row {
     let dirty = guard::status(&wt).map(|dirty| !dirty.is_empty()).ok();
     let unpushed = holds_unpushed(&checkout.gitdir).ok();
     let in_use = in_use::holders(&wt).ok();
+    let standing = branch
+        .as_ref()
+        .ok()
+        .and_then(|name| facts::standing(&checkout, name).ok());
     let (locked, merged, answer) = match checkout.linked() {
         Ok(worktree) => (
             guard::lock_reason(&worktree),
@@ -201,6 +208,7 @@ fn row_for_live(path: &Path) -> Row {
         locked,
         merged,
         branch_known: branch.is_ok(),
+        standing_known: standing.is_some(),
     };
     let (verdict, reasons) = settle(answer, &facets);
     let Facets {
@@ -223,6 +231,7 @@ fn row_for_live(path: &Path) -> Row {
             Some(Merged::No) => Some(false),
             Some(Merged::NoBranch) | None => None,
         },
+        landed: standing.as_ref().and_then(|standing| standing.landed),
         locked: locked.ok().flatten(),
         in_use: in_use.map(|holders| holders.into_iter().map(ProcessRow::from).collect()),
         verdict,
@@ -237,6 +246,8 @@ struct Facets {
     locked: Result<Option<String>, CannotTell>,
     merged: Option<Merged>,
     branch_known: bool,
+    /// Where the work stands: `landed` and the fields read with it.
+    standing_known: bool,
 }
 
 impl Facets {
@@ -248,6 +259,7 @@ impl Facets {
             || self.locked.is_err()
             || self.merged.is_none()
             || !self.branch_known
+            || !self.standing_known
     }
 }
 
@@ -314,6 +326,7 @@ mod tests {
             locked: Ok(None),
             merged: Some(Merged::Yes),
             branch_known: true,
+            standing_known: true,
         }
     }
 
@@ -324,13 +337,14 @@ mod tests {
 
     #[test]
     fn a_clean_answer_with_anything_unread_is_unknown_never_removable() {
-        let cases: [fn(&mut Facets); 6] = [
+        let cases: [fn(&mut Facets); 7] = [
             |facets| facets.dirty = None,
             |facets| facets.unpushed = None,
             |facets| facets.in_use = None,
             |facets| facets.locked = Err(CannotTell::new("x")),
             |facets| facets.merged = None,
             |facets| facets.branch_known = false,
+            |facets| facets.standing_known = false,
         ];
         for break_one in cases {
             let mut facets = all_read();

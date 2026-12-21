@@ -178,7 +178,10 @@ pub fn merged_state(worktree: &LinkedWorktree, branch: &str) -> Result<Merged, C
         Some(0) => Ok(Merged::Yes),
         Some(1) => {
             // Into the main checkout as well: a branch with an upstream is squashed there.
-            if adds_nothing(worktree, branch, &target)? || adds_nothing(worktree, branch, "HEAD")? {
+            let (main, common) = (&worktree.main_checkout, &worktree.common);
+            if adds_nothing(main, common, branch, &target)?
+                || adds_nothing(main, common, branch, "HEAD")?
+            {
                 Ok(Merged::Integrated)
             } else {
                 Ok(Merged::No)
@@ -201,15 +204,19 @@ pub fn merged_state(worktree: &LinkedWorktree, branch: &str) -> Result<Merged, C
 ///
 /// `merge-tree` writes the trees it makes, so they go to a scratch directory: `status`
 /// asks this too, and a question changes nothing.
-fn adds_nothing(worktree: &LinkedWorktree, branch: &str, target: &str) -> Result<bool, CannotTell> {
-    let main = &worktree.main_checkout;
+pub fn adds_nothing(
+    main: &Path,
+    common: &Path,
+    branch: &str,
+    target: &str,
+) -> Result<bool, CannotTell> {
     let scratch = TempDir::create().map_err(|error| {
         CannotTell::new(format!(
             "worktree: cannot make a temporary directory: {error}"
         ))
     })?;
     let (code, merged) = Git::at(main, ["merge-tree", "--write-tree", target, branch])
-        .objects_in(scratch.path(), &worktree.common.join("objects"))
+        .objects_in(scratch.path(), &common.join("objects"))
         .code_and_output(main)?;
     match code {
         Some(0) => {
@@ -266,7 +273,7 @@ pub fn on_default_branch(worktree: &LinkedWorktree) -> Result<bool, CannotTell> 
 
 /// The default branch is the one the branch's remote names as its HEAD. With no remote
 /// HEAD to read, the names git and the forges start a repository with stand in for it.
-fn is_default_branch(main: &Path, branch: &str) -> Result<bool, CannotTell> {
+pub fn is_default_branch(main: &Path, branch: &str) -> Result<bool, CannotTell> {
     if branch.is_empty() {
         return Ok(false);
     }
@@ -292,7 +299,7 @@ fn is_default_branch(main: &Path, branch: &str) -> Result<bool, CannotTell> {
         || configured.is_some_and(|name| shown(&name).trim_end() == branch))
 }
 
-fn upstream_remote(main: &Path, branch: &str) -> Result<String, CannotTell> {
+pub fn upstream_remote(main: &Path, branch: &str) -> Result<String, CannotTell> {
     if branch.is_empty() {
         return Ok(String::new());
     }

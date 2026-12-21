@@ -425,11 +425,12 @@ impl Repo {
         git_in(&wt, &["add", file]);
         git_in(&wt, &["commit", "-qm", file]);
     }
+}
 
-    fn row(&self, dir: &Path) -> Value {
-        let output = worktree(&["status", "--json"], dir);
-        document(&output)["worktrees"][0].clone()
-    }
+/// The one row `status --json <dir>` gives for a checkout.
+fn status_row(dir: &Path) -> Value {
+    let output = worktree(&["status", "--json"], dir);
+    document(&output)["worktrees"][0].clone()
 }
 
 #[test]
@@ -437,7 +438,7 @@ fn a_pushed_branch_that_never_reached_the_default_branch_is_merged_but_not_lande
     let repo = Repo::with_origin("landed-pushed");
     repo.commit_in_worktree("work");
     git_in(&repo.worktree(), &["push", "-q", "-u", "origin", "work"]);
-    let row = repo.row(&repo.worktree());
+    let row = status_row(&repo.worktree());
     assert_eq!(row["merged"], true, "{row}");
     assert_eq!(row["landed"], false, "{row}");
 }
@@ -448,7 +449,7 @@ fn a_branch_merged_into_the_remote_default_branch_has_landed() {
     repo.commit_in_worktree("work");
     git_in(&repo.main(), &["push", "-q", "origin", "work:main"]);
     git_in(&repo.main(), &["fetch", "-q", "origin"]);
-    assert_eq!(repo.row(&repo.worktree())["landed"], true);
+    assert_eq!(status_row(&repo.worktree())["landed"], true);
 }
 
 #[test]
@@ -460,7 +461,7 @@ fn a_squashed_branch_has_landed_by_its_tree() {
     git_in(&main, &["merge", "-q", "--squash", "work"]);
     git_in(&main, &["commit", "-qm", "squash"]);
     git_in(&main, &["push", "-q", "origin", "main"]);
-    assert_eq!(repo.row(&repo.worktree())["landed"], true);
+    assert_eq!(status_row(&repo.worktree())["landed"], true);
 }
 
 #[test]
@@ -468,7 +469,7 @@ fn work_only_on_the_local_default_branch_has_not_landed_on_the_remote_one() {
     let repo = Repo::with_origin("landed-local");
     repo.commit_in_worktree("work");
     git_in(&repo.main(), &["merge", "-q", "--ff-only", "work"]);
-    let row = repo.row(&repo.worktree());
+    let row = status_row(&repo.worktree());
     assert_eq!(row["merged"], true, "{row}");
     assert_eq!(
         row["landed"], false,
@@ -480,15 +481,15 @@ fn work_only_on_the_local_default_branch_has_not_landed_on_the_remote_one() {
 fn without_a_remote_the_local_default_branch_decides_landed() {
     let repo = Repo::new("landed-no-remote");
     repo.commit_in_worktree("work");
-    assert_eq!(repo.row(&repo.worktree())["landed"], false);
+    assert_eq!(status_row(&repo.worktree())["landed"], false);
     git_in(&repo.main(), &["merge", "-q", "--ff-only", "work"]);
-    assert_eq!(repo.row(&repo.worktree())["landed"], true);
+    assert_eq!(status_row(&repo.worktree())["landed"], true);
 }
 
 #[test]
 fn landed_is_null_on_the_default_branch_itself() {
     let repo = Repo::with_origin("landed-default");
-    let row = repo.row(&repo.main());
+    let row = status_row(&repo.main());
     assert_eq!(row["branch"], "main");
     assert_eq!(row["landed"], Value::Null, "{row}");
 }
@@ -498,9 +499,9 @@ fn a_detached_head_lands_by_its_commit() {
     let repo = Repo::with_origin("landed-detached");
     let wt = repo.worktree();
     git_in(&wt, &["switch", "-q", "--detach"]);
-    assert_eq!(repo.row(&wt)["landed"], true);
+    assert_eq!(status_row(&wt)["landed"], true);
     fs::write(wt.join("loose"), "x").unwrap();
     git_in(&wt, &["add", "loose"]);
     git_in(&wt, &["commit", "-qm", "loose"]);
-    assert_eq!(repo.row(&wt)["landed"], false);
+    assert_eq!(status_row(&wt)["landed"], false);
 }
