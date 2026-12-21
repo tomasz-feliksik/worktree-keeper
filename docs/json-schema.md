@@ -199,10 +199,10 @@ virtualenv, a build directory, a path-keyed approval) is the caller's step. An e
   reason is a choice, which `message` describes.
 - **`refused` beats `unknown` beats `removable`.** A worktree is `removable` only when every check ran and none refused.
   Several reasons can stand together; they are listed in the order the checks run.
-- **`null` is either "does not apply" or "could not be read", and the verdict tells them apart.** A row whose verdict is
-  not `unknown` read everything it shows, so each of its `null`s does not apply, for the reason given beside the field
-  above. In an `unknown` row a `null` may be either, and a `could_not_check` reason names what failed. Never read a
-  `null` as `false` or `0`.
+- **`null` is either "does not apply" or "could not be read", and the reasons tell them apart.** A row with no
+  `could_not_check` reason read everything it shows, so each of its `null`s does not apply, for the reason given beside
+  the field above. A row with one may hold either, whatever its verdict: a refused row still names what it could not
+  read. Never read a `null` as `false` or `0`.
 - **Nothing is fetched.** `landed`, `ahead_behind` and `upstream_gone` are as fresh as the repository's last fetch;
   fetch first when that matters.
 - **Exit statuses carry the same answer.** `status` exits 0 when every worktree was read, refusals included, and 3 when

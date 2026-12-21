@@ -310,17 +310,25 @@ fn verdict_of(worktree: &LinkedWorktree) -> Outcome {
     checks.finish()
 }
 
-/// A verdict can only be `removable` if everything shown beside it was read.
+/// A verdict can only be `removable` if everything shown beside it was read, and a fact
+/// that could not be read is named whatever the checks answered, so that a row with no
+/// `could_not_check` reason read everything it shows.
 fn settle(answer: Outcome, facets: &Facets) -> (Verdict, Vec<Reason>) {
+    let unread = facets.any_unread().then(|| {
+        Reason::of(&Finding::CannotTell(CannotTell::new(
+            "part of this worktree's state could not be read",
+        )))
+    });
     match answer {
-        Err(stop) => (Verdict::of(&stop), Reason::all(&stop)),
-        Ok(()) if facets.any_unread() => (
-            Verdict::Unknown,
-            vec![Reason::of(&Finding::CannotTell(CannotTell::new(
-                "part of this worktree's state could not be read",
-            )))],
-        ),
-        Ok(()) => (Verdict::Removable, Vec::new()),
+        Err(stop) => {
+            let mut reasons = Reason::all(&stop);
+            reasons.extend(unread);
+            (Verdict::of(&stop), reasons)
+        }
+        Ok(()) => match unread {
+            Some(reason) => (Verdict::Unknown, vec![reason]),
+            None => (Verdict::Removable, Vec::new()),
+        },
     }
 }
 
