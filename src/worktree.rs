@@ -1,4 +1,4 @@
-//! Which linked worktree a path belongs to.
+//! Which checkout, and which linked worktree, a path belongs to.
 
 use std::path::{Path, PathBuf};
 
@@ -20,7 +20,26 @@ pub struct LinkedWorktree {
     pub main_checkout: PathBuf,
 }
 
-impl LinkedWorktree {
+/// A path resolved to a checkout of a repository: the main checkout or a linked worktree.
+/// It only says where things are; `linked` is the one way to a `LinkedWorktree`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(
+    clippy::struct_field_names,
+    reason = "the same four fields as LinkedWorktree, under the same names"
+)]
+pub struct Checkout {
+    /// Its top level.
+    pub path: PathBuf,
+    /// Its own git directory: `common` for the main checkout, `<common>/worktrees/<id>`
+    /// for a linked worktree.
+    pub gitdir: PathBuf,
+    /// The repository's shared git directory.
+    pub common: PathBuf,
+    /// The directory holding `common`.
+    pub main_checkout: PathBuf,
+}
+
+impl Checkout {
     pub fn resolve(path: &Path) -> Outcome<Self> {
         if !paths::is_dir(path)? {
             return Err(Stop::refused_as(
@@ -37,12 +56,6 @@ impl LinkedWorktree {
         let top = question(&["rev-parse", "--show-toplevel"])?;
         let gitdir = question(&["rev-parse", "--absolute-git-dir"])?;
         let common = question(&["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
-        if gitdir == common {
-            return Err(Stop::refused_as(
-                RefusalKind::MainWorktree,
-                format!("{} is the main worktree, not a linked one", top.display()),
-            ));
-        }
         let main_checkout = parent_of(&common)?;
         Ok(Self {
             path: top,
@@ -50,6 +63,37 @@ impl LinkedWorktree {
             common,
             main_checkout,
         })
+    }
+
+    /// The main checkout's git directory is the shared one.
+    #[must_use]
+    pub fn is_main(&self) -> bool {
+        self.gitdir == self.common
+    }
+
+    /// This checkout as a linked worktree, or the refusal that the main checkout is not one.
+    pub fn linked(self) -> Outcome<LinkedWorktree> {
+        if self.is_main() {
+            return Err(Stop::refused_as(
+                RefusalKind::MainWorktree,
+                format!(
+                    "{} is the main worktree, not a linked one",
+                    self.path.display()
+                ),
+            ));
+        }
+        Ok(LinkedWorktree {
+            path: self.path,
+            gitdir: self.gitdir,
+            common: self.common,
+            main_checkout: self.main_checkout,
+        })
+    }
+}
+
+impl LinkedWorktree {
+    pub fn resolve(path: &Path) -> Outcome<Self> {
+        Checkout::resolve(path)?.linked()
     }
 }
 
