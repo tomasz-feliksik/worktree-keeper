@@ -2,7 +2,7 @@
 //! everything in it — submodules, uncommitted work, local commits — exactly as it was.
 
 use crate::support::{
-    Sandbox, Worktree, append, exists, is_dir, is_file, mkdir, read, rm_rf, write,
+    Sandbox, Worktree, append, exists, is_dir, is_file, kinds, mkdir, read, rm_rf, write,
 };
 
 /// Whether git has `path` registered as a worktree of the repository at `main`.
@@ -297,4 +297,26 @@ fn move_cannot_snapshot_a_stranded_submodule_and_changes_nothing() {
     refused.rc(3);
     assert!(is_dir(&wt.path), "the worktree moved");
     assert!(registered(&s, &s.main, &wt.path));
+}
+
+// A move refused for several reasons names them all, in the order it checks them, and
+// still changes nothing.
+#[test]
+fn move_names_every_reason_and_changes_nothing() {
+    let s = Sandbox::with_project();
+    let wt = s.worktree("stays");
+    let target = format!("{}/project.worktrees/wt-stays", s.t);
+    s.run(&["lock", "--reason", "agent-7", &wt.path]).rc(0);
+    mkdir(&target);
+    let holder = s.holder_in(&wt.path);
+    let refused = s.run(&["move", "--json", &wt.path]);
+    drop(holder);
+    refused.rc(1);
+    assert_eq!(
+        kinds(&refused.out),
+        ["locked", "in_use", "destination_exists"],
+        "{}",
+        refused.out
+    );
+    unchanged(&s, &wt, &target);
 }

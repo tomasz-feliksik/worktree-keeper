@@ -1,6 +1,8 @@
 //! `guard` and `remove`: what may be deleted, and what a refusal leaves alone.
 
-use crate::support::{Sandbox, Worktree, append, exists, is_dir, is_file, ran, rm, rm_rf, write};
+use crate::support::{
+    Sandbox, Worktree, append, exists, in_order, is_dir, is_file, kinds, ran, rm, rm_rf, write,
+};
 
 // The silent-128 reproduction (2026-09-22): after a deinit, the NESTED submodule's gitdir
 // keeps core.worktree pointing at a directory that no longer exists. Removal must succeed,
@@ -752,4 +754,91 @@ fn a_clone_already_set_aside_is_never_overwritten() {
         finds_its_own_clone(&s, &wt),
         "the submodule was emptied though nothing was cleared"
     );
+}
+
+// guard names every reason it refuses for, each on its own line in the order the checks
+// run, and the refusal still changes nothing.
+#[test]
+fn guard_names_every_reason_and_changes_nothing() {
+    let s = Sandbox::with_project();
+    let wt = s.worktree("held");
+    s.run(&["lock", "--reason", "agent-7", &wt.path]).rc(0);
+    write(wt.file("scratch"), "x\n");
+    let refused = s.run(&["guard", &wt.path]);
+    refused.rc(1);
+    let named: Vec<&str> = refused
+        .err
+        .lines()
+        .filter(|line| line.starts_with("worktree: "))
+        .collect();
+    assert_eq!(named.len(), 2, "{}", refused.err);
+    assert!(named[0].contains("is locked"), "{}", refused.err);
+    assert!(named[1].contains("uncommitted changes"), "{}", refused.err);
+    assert!(
+        exists(wt.file("sub/README")),
+        "a refused guard emptied the submodule"
+    );
+    assert!(
+        is_dir(wt.git_file("modules")),
+        "a refused guard cleared the clones"
+    );
+}
+
+// remove names the uncommitted changes and the unmerged branch together: until now it
+// stopped at the branch, so the changes were found only once the branch was dealt with.
+#[test]
+fn remove_names_the_changes_and_the_unmerged_branch_and_changes_nothing() {
+    let s = Sandbox::with_project();
+    let half = s.worktree("half");
+    commit_change(&s, &half, "unmerged work");
+    write(half.file("scratch"), "x\n");
+    let refused = s.run(&["remove", &half.path]);
+    refused.rc(1);
+    assert!(
+        in_order(&refused.err, &["uncommitted changes", "not merged"]),
+        "{}",
+        refused.err
+    );
+    assert!(is_file(half.file("scratch")), "the worktree was removed");
+    assert!(
+        exists(half.file("sub/README")),
+        "the submodule was emptied before refusing"
+    );
+    assert!(
+        is_dir(half.git_file("modules")),
+        "the submodule clones were cleared before refusing"
+    );
+    assert_eq!(
+        s.git(&half.path, &["branch", "--show-current"]),
+        "half",
+        "the worktree was detached before refusing"
+    );
+}
+
+// A check that could not run stops no other check, and a refusal found beside it settles
+// the answer: refused, exit 1, with what could not be read still named.
+#[test]
+fn a_check_that_could_not_run_stops_no_other_and_a_refusal_outranks_it() {
+    let s = Sandbox::with_project();
+    let wt = s.worktree("half-read");
+    s.git(&wt.path, &["submodule", "-q", "deinit", "-f", "--all"]);
+    write(wt.git_file("modules/sub/HEAD"), "garbage\n");
+    let elsewhere = s.git(&wt.path, &["rev-parse", "HEAD"]);
+    s.git(
+        &wt.path,
+        &[
+            "update-index",
+            "--cacheinfo",
+            &format!("160000,{elsewhere},sub"),
+        ],
+    );
+    let checked = s.run(&["check", "--json", &wt.path]);
+    checked.rc(1);
+    assert_eq!(
+        kinds(&checked.out),
+        ["could_not_check", "submodule_pointer"],
+        "{}",
+        checked.out
+    );
+    assert!(checked.out.contains("modules/sub"), "{}", checked.out);
 }

@@ -131,6 +131,46 @@ impl Findings {
     }
 }
 
+/// Runs checks one after another and keeps what each found, so that a stop names every
+/// reason rather than the first.
+#[derive(Debug, Default)]
+#[must_use]
+pub struct Checks {
+    found: Vec<Finding>,
+    usage: Option<String>,
+}
+
+impl Checks {
+    /// Keeps what a check found, and hands back what it read, if it read anything.
+    pub fn keep<T>(&mut self, outcome: Outcome<T>) -> Option<T> {
+        // Stub for worktree-keeper-24k.1: still keeps only the first finding.
+        match outcome {
+            Ok(value) => Some(value),
+            Err(Stop::Found(findings)) => {
+                if self.found.is_empty() {
+                    self.found.extend(findings.0);
+                }
+                None
+            }
+            Err(Stop::Usage(message)) => {
+                self.usage.get_or_insert(message);
+                None
+            }
+        }
+    }
+
+    /// Everything the checks found, as one stop. Nothing found is success.
+    pub fn finish(self) -> Outcome {
+        if let Some(message) = self.usage {
+            return Err(Stop::Usage(message));
+        }
+        if self.found.is_empty() {
+            return Ok(());
+        }
+        Err(Stop::Found(Findings(self.found)))
+    }
+}
+
 /// Why a command stopped short of success.
 #[derive(Debug, PartialEq, Eq)]
 #[must_use]
@@ -216,6 +256,40 @@ mod tests {
     #[test]
     fn a_usage_error_exits_two() {
         assert_eq!(exit_status(&Err(Stop::Usage("bad".into()))), 2);
+    }
+
+    fn kinds(outcome: &Outcome) -> Vec<&'static str> {
+        match outcome {
+            Err(Stop::Found(findings)) => findings.iter().map(Finding::kind_name).collect(),
+            Err(Stop::Usage(_)) | Ok(()) => Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_refusal_outranks_a_check_that_could_not_run_and_both_are_named_in_order() {
+        let mut checks = Checks::default();
+        checks.keep::<()>(Err(CannotTell::new("could not read").into()));
+        checks.keep::<()>(Err(Stop::refused_as(RefusalKind::Dirty, "changed")));
+        let outcome = checks.finish();
+        assert_eq!(kinds(&outcome), ["could_not_check", "dirty"]);
+        assert_eq!(exit_status(&outcome), 1);
+    }
+
+    #[test]
+    fn checks_that_could_not_run_and_found_no_refusal_exit_three_naming_each() {
+        let mut checks = Checks::default();
+        checks.keep::<()>(Err(CannotTell::new("first").into()));
+        checks.keep::<()>(Err(CannotTell::new("second").into()));
+        let outcome = checks.finish();
+        assert_eq!(kinds(&outcome), ["could_not_check", "could_not_check"]);
+        assert_eq!(exit_status(&outcome), 3);
+    }
+
+    #[test]
+    fn checks_that_found_nothing_succeed_and_hand_back_what_they_read() {
+        let mut checks = Checks::default();
+        assert_eq!(checks.keep(Ok(7)), Some(7));
+        assert_eq!(checks.finish(), Ok(()));
     }
 
     #[test]
