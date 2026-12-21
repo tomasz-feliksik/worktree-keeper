@@ -378,8 +378,14 @@ fn status_lists_every_worktree() {
     );
     assert_eq!(
         out.lines().count(),
-        3,
-        "expected three worktrees and no main checkout: {out}"
+        4,
+        "expected the main checkout and three worktrees: {out}"
+    );
+    assert!(
+        out.lines()
+            .next()
+            .is_some_and(|line| line.contains(main.as_str())),
+        "the main checkout is not the first row: {out}"
     );
 
     let orphan = format!("{dir}/orphan");
