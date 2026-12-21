@@ -23,6 +23,26 @@ worktree sweep                    # list leftovers; deletes only with --apply
 **Gitignored files count as disposable.** They go with the worktree, without a warning, so build output never blocks a
 removal. Keep anything you cannot regenerate outside them.
 
+`worktree status` shows each checkout on one line, the main checkout first, and every reason a worktree could not go
+beneath it:
+
+```text
+VERDICT    BRANCH      CHANGES  MAIN    UPSTREAM  AGE  PATH
+main       main        clean    ↑0 ↓0   ↑0 ↓0     2h   /home/me/code/repo
+removable  feat/done   clean    landed  gone      3d   /home/me/code/repo.worktrees/feat-done
+refused    feat/x      2M 1?    ↑4 ↓1   ↑1 ↓0     5m   /home/me/code/repo.worktrees/feat-x
+    ✗ dirty: … has uncommitted changes — commit them, or discard them with 'worktree remove --force …'
+       M src/lib.rs
+       M src/main.rs
+      ?? notes.txt
+```
+
+`CHANGES` counts staged (`S`), modified (`M`), untracked (`?`) and conflicted (`!`) paths. `MAIN` says whether the work
+has `landed` on the default branch, or how far ahead (`↑`) and behind (`↓`) of it it is; `UPSTREAM` says the same of the
+branch's upstream, or `gone` when it was deleted. Both are as of the last fetch: nothing is fetched. `AGE` is the time
+since the last commit. `—` means a fact does not apply, and `?` that it could not be read. A reason that one command
+resolves has it beneath, as `fix:`. Everything shown is in `--json` as well (`docs/json-schema.md`).
+
 `worktree --help` lists the rest. `status` and `check` take `--json`, for agents to act on a verdict instead of parsing
 Git's output.
 

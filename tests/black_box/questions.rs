@@ -376,15 +376,19 @@ fn status_lists_every_worktree() {
         out.contains(&elsewhere),
         "a worktree outside the directory is missing: {out}"
     );
+    // Rows start at the margin; the header is the first line, and reasons are indented.
+    let rows: Vec<&str> = out
+        .lines()
+        .skip(1)
+        .filter(|line| !line.starts_with(' '))
+        .collect();
     assert_eq!(
-        out.lines().count(),
+        rows.len(),
         4,
         "expected the main checkout and three worktrees: {out}"
     );
     assert!(
-        out.lines()
-            .next()
-            .is_some_and(|line| line.contains(main.as_str())),
+        rows[0].ends_with(main.as_str()),
         "the main checkout is not the first row: {out}"
     );
 
@@ -448,5 +452,144 @@ fn check_force_names_every_reason_force_does_not_cover() {
         ["locked", "unpushed_submodule"],
         "{}",
         checked.out
+    );
+}
+
+// The text view: one header, the main checkout first, a row per worktree in columns, and
+// every reason on its own line beneath its row.
+#[test]
+fn status_shows_every_worktree_in_columns_with_its_reasons_beneath() {
+    let s = Sandbox::with_project();
+    let main = &s.main;
+    let clean = s.worktree("clean");
+    let dirty = s.worktree("dirty");
+    write(dirty.file("scratch"), "x\n");
+    let unmerged = s.worktree("unmerged");
+    s.commit_file(&unmerged.path, "work", "w");
+    let pushed = s.worktree("pushed");
+    s.commit_file(&pushed.path, "work", "w");
+    s.git(&pushed.path, &["push", "-q", "-u", "origin", "pushed"]);
+    let gone = s.worktree("gone");
+    s.commit_file(&gone.path, "work", "w");
+    s.git(&gone.path, &["push", "-q", "-u", "origin", "gone"]);
+    s.git(&gone.path, &["push", "-q", "origin", "--delete", "gone"]);
+    let detached = s.worktree("detached");
+    s.git(&detached.path, &["switch", "-q", "--detach"]);
+
+    let status = s.run_in(main, &["status"]);
+    status.rc(0);
+    let out = &status.out;
+    let lines: Vec<&str> = out.lines().collect();
+    let words = |line: &str| {
+        line.split_whitespace()
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        words(lines[0]),
+        [
+            "VERDICT", "BRANCH", "CHANGES", "MAIN", "UPSTREAM", "AGE", "PATH"
+        ],
+        "{out}"
+    );
+    let row = |path: &str| -> Vec<String> {
+        let line = lines
+            .iter()
+            .find(|line| line.ends_with(path) && !line.starts_with(' '))
+            .unwrap_or_else(|| panic!("no row for {path}: {out}"));
+        words(line)
+    };
+    let below = |path: &str| -> Vec<&str> {
+        let at = lines.iter().position(|line| line.ends_with(path)).unwrap();
+        lines[at + 1..]
+            .iter()
+            .take_while(|line| line.starts_with(' '))
+            .map(|line| line.trim())
+            .collect()
+    };
+    // VERDICT BRANCH CHANGES MAIN... — CHANGES and MAIN may hold two words each.
+    assert!(
+        lines[1].starts_with("main "),
+        "the main checkout is not first: {out}"
+    );
+    assert!(lines[1].ends_with(main.as_str()), "{out}");
+    assert!(
+        below(main).is_empty(),
+        "the main row explains itself: {out}"
+    );
+
+    assert_eq!(
+        row(&clean.path)[..4],
+        ["removable", "clean", "clean", "landed"],
+        "{out}"
+    );
+    assert_eq!(
+        row(&clean.path)[4..],
+        ["—", "0m", clean.path.as_str()],
+        "{out}"
+    );
+
+    assert_eq!(
+        row(&dirty.path)[..4],
+        ["refused", "dirty", "1?", "landed"],
+        "{out}"
+    );
+    assert_eq!(
+        below(&dirty.path).len(),
+        2,
+        "the reason, then git's line, indented: {out}"
+    );
+    assert_eq!(below(&dirty.path)[1], "?? scratch", "{out}");
+    assert!(below(&dirty.path)[0].starts_with("✗ dirty: "), "{out}");
+
+    assert_eq!(
+        row(&unmerged.path)[..5],
+        ["refused", "unmerged", "clean", "↑1", "↓0"],
+        "{out}"
+    );
+    assert!(
+        below(&unmerged.path)[0].starts_with("✗ unmerged_branch: "),
+        "{out}"
+    );
+
+    assert_eq!(
+        row(&pushed.path)[..7],
+        ["removable", "pushed", "clean", "↑1", "↓0", "↑0", "↓0"],
+        "{out}"
+    );
+
+    assert_eq!(
+        row(&gone.path)[..6],
+        ["refused", "gone", "clean", "↑1", "↓0", "gone"],
+        "{out}"
+    );
+
+    assert_eq!(
+        row(&detached.path)[..5],
+        ["removable", "(detached)", "clean", "landed", "—"],
+        "{out}"
+    );
+}
+
+// A lock shows as its reason, with the command that releases it beneath.
+#[test]
+fn status_shows_a_lock_as_its_reason_and_its_fix() {
+    let s = Sandbox::with_project();
+    let wt = s.worktree("held");
+    s.run(&["lock", "--reason", "agent-7", &wt.path]).rc(0);
+    let status = s.run_in(&s.main, &["status"]);
+    status.rc(0);
+    assert!(
+        in_order(
+            &status.out,
+            &[
+                &wt.path,
+                "✗ locked: ",
+                "agent-7",
+                &format!("fix: worktree unlock {}", wt.path)
+            ]
+        ),
+        "{}",
+        status.out
     );
 }
