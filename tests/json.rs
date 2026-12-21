@@ -565,3 +565,61 @@ fn a_detached_head_counts_against_the_default_branch_only() {
     assert_eq!(row["ahead_behind"]["upstream"], Value::Null, "{row}");
     assert_eq!(row["upstream_gone"], Value::Null, "{row}");
 }
+
+fn changes(staged: u64, unstaged: u64, untracked: u64, conflicted: u64) -> Value {
+    serde_json::json!({
+        "staged": staged,
+        "unstaged": unstaged,
+        "untracked": untracked,
+        "conflicted": conflicted,
+    })
+}
+
+#[test]
+fn changes_counts_what_is_uncommitted_by_kind() {
+    let repo = Repo::new("changes");
+    let wt = repo.worktree();
+    assert_eq!(status_row(&wt)["changes"], changes(0, 0, 0, 0));
+    fs::write(wt.join("staged"), "x").unwrap();
+    git_in(&wt, &["add", "staged"]);
+    fs::write(wt.join("README"), "edited").unwrap();
+    fs::write(wt.join("loose-1"), "x").unwrap();
+    fs::write(wt.join("loose-2"), "x").unwrap();
+    let row = status_row(&wt);
+    assert_eq!(row["changes"], changes(1, 1, 2, 0), "{row}");
+    assert_eq!(row["dirty"], true);
+}
+
+#[test]
+fn changes_counts_a_conflict_as_conflicted() {
+    let repo = Repo::new("conflicted");
+    let wt = repo.worktree();
+    fs::write(wt.join("README"), "theirs").unwrap();
+    git_in(&wt, &["commit", "-qam", "theirs"]);
+    let main = repo.main();
+    fs::write(main.join("README"), "ours").unwrap();
+    git_in(&main, &["commit", "-qam", "ours"]);
+    let merge = Command::new("git")
+        .arg("-C")
+        .arg(&wt)
+        .args(["merge", "-q", "main"])
+        .env("GIT_AUTHOR_NAME", "t")
+        .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
+        .env("GIT_COMMITTER_NAME", "t")
+        .env("GIT_COMMITTER_EMAIL", "t@example.invalid")
+        .output()
+        .unwrap();
+    assert!(!merge.status.success(), "the merge was meant to conflict");
+    assert_eq!(status_row(&wt)["changes"], changes(0, 0, 0, 1));
+}
+
+#[test]
+fn an_edit_git_status_hides_is_counted_as_unstaged() {
+    let repo = Repo::new("hidden-change");
+    let wt = repo.worktree();
+    git_in(&wt, &["update-index", "--skip-worktree", "README"]);
+    fs::write(wt.join("README"), "hidden").unwrap();
+    let row = status_row(&wt);
+    assert_eq!(row["dirty"], true, "{row}");
+    assert_eq!(row["changes"], changes(0, 1, 0, 0), "{row}");
+}
