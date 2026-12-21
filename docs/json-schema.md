@@ -77,6 +77,7 @@ and the `could_not_check` entry stays listed beside it. The verdict is `unknown`
       "dirty": false,
       "unpushed": false,
       "merged": true,
+      "landed": false,
       "locked": null,
       "in_use": [{ "pid": 4242, "name": "claude" }],
       "verdict": "refused",
@@ -95,6 +96,7 @@ and the `could_not_check` entry stays listed beside it. The verdict is `unknown`
 | `dirty`    | boolean or null              | Could not be read                                                |
 | `unpushed` | boolean or null              | Could not be read                                                |
 | `merged`   | boolean or null              | Could not be read, there is no branch, or the main checkout      |
+| `landed`   | boolean or null              | Does not apply, or could not be read: see below                  |
 | `locked`   | string or null               | Not locked. A string is the lock's reason, and can be empty      |
 | `in_use`   | array or null                | Could not be read. An empty array means nothing is running there |
 | `verdict`  | as above                     | Never null. Any field that could not be read makes it `unknown`  |
@@ -108,6 +110,16 @@ directory that is gone.
 
 `merged` is true for a branch `worktree remove` would delete without `--force`: one that `git branch -d` accepts, or one
 with nothing its target lacks, because it was squashed or rebased.
+
+`landed` answers a different question: is this work on the repository's default branch? It is true when HEAD's commit,
+on a branch or detached, is an ancestor of the default branch, or merging it there would change nothing, by the same
+tree test. The default branch is the remote's, as last fetched: the target of `refs/remotes/<remote>/HEAD`, where
+`<remote>` is the branch's own remote, or `origin`. Without one it is the local `init.defaultBranch`, `main` or
+`master`, the first that exists. Nothing is fetched, so `landed` is as fresh as the last fetch. A branch pushed to its
+upstream and never merged shows `merged: true` and `landed: false`: removal would not lose it, and it has not landed.
+
+`landed` is `null` on the default branch itself, on an unborn branch, when no default branch can be found, and on an
+orphan row. When it could not be read, it is `null` and the verdict is `unknown`.
 
 The verdict answers "would `worktree remove`, with no options, succeed?", so unlike `check` it counts an unmerged branch
 as a refusal. The default branch is the exception: `remove` keeps it, so whether it is merged decides nothing. `status`

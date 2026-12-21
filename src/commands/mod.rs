@@ -3,6 +3,7 @@
 pub mod actor;
 pub mod check;
 pub mod create;
+pub mod facts;
 pub mod guard;
 pub mod lock;
 pub mod provision;
