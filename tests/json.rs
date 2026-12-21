@@ -505,3 +505,63 @@ fn a_detached_head_lands_by_its_commit() {
     git_in(&wt, &["commit", "-qm", "loose"]);
     assert_eq!(status_row(&wt)["landed"], false);
 }
+
+fn counts(ahead: u64, behind: u64) -> Value {
+    serde_json::json!({ "ahead": ahead, "behind": behind })
+}
+
+#[test]
+fn ahead_behind_counts_against_the_default_branch_and_the_upstream() {
+    let repo = Repo::with_origin("ahead-behind");
+    let wt = repo.worktree();
+    repo.commit_in_worktree("one");
+    repo.commit_in_worktree("two");
+    git_in(&wt, &["push", "-q", "-u", "origin", "work"]);
+    repo.commit_in_worktree("three");
+    let main = repo.main();
+    fs::write(main.join("elsewhere"), "x").unwrap();
+    git_in(&main, &["add", "elsewhere"]);
+    git_in(&main, &["commit", "-qm", "elsewhere"]);
+    git_in(&main, &["push", "-q", "origin", "main"]);
+
+    let row = status_row(&wt);
+    assert_eq!(row["ahead_behind"]["default"], counts(3, 1), "{row}");
+    assert_eq!(row["ahead_behind"]["upstream"], counts(1, 0), "{row}");
+    assert_eq!(row["upstream_gone"], false, "{row}");
+}
+
+#[test]
+fn an_upstream_deleted_on_the_remote_is_gone() {
+    let repo = Repo::with_origin("upstream-gone");
+    let wt = repo.worktree();
+    repo.commit_in_worktree("one");
+    git_in(&wt, &["push", "-q", "-u", "origin", "work"]);
+    git_in(&wt, &["push", "-q", "origin", "--delete", "work"]);
+    let row = status_row(&wt);
+    assert_eq!(row["upstream_gone"], true, "{row}");
+    assert_eq!(row["ahead_behind"]["upstream"], Value::Null, "{row}");
+    assert_eq!(row["ahead_behind"]["default"], counts(1, 0), "{row}");
+}
+
+#[test]
+fn a_branch_with_no_upstream_has_none_and_it_is_not_gone() {
+    let repo = Repo::with_origin("no-upstream");
+    let row = status_row(&repo.worktree());
+    assert_eq!(row["ahead_behind"]["default"], counts(0, 0), "{row}");
+    assert_eq!(row["ahead_behind"]["upstream"], Value::Null, "{row}");
+    assert_eq!(row["upstream_gone"], false, "{row}");
+}
+
+#[test]
+fn a_detached_head_counts_against_the_default_branch_only() {
+    let repo = Repo::with_origin("detached-counts");
+    let wt = repo.worktree();
+    git_in(&wt, &["switch", "-q", "--detach"]);
+    fs::write(wt.join("loose"), "x").unwrap();
+    git_in(&wt, &["add", "loose"]);
+    git_in(&wt, &["commit", "-qm", "loose"]);
+    let row = status_row(&wt);
+    assert_eq!(row["ahead_behind"]["default"], counts(1, 0), "{row}");
+    assert_eq!(row["ahead_behind"]["upstream"], Value::Null, "{row}");
+    assert_eq!(row["upstream_gone"], Value::Null, "{row}");
+}

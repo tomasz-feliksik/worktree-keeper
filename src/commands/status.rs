@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::commands::check::{Format, Reason, SCHEMA_VERSION, Verdict};
-use crate::commands::facts;
+use crate::commands::facts::{self, AheadBehind};
 use crate::commands::guard::{self, OwnChanges, Rules, RunningProcesses};
 use crate::commands::remove::{Merged, merged_state, on_default_branch, refuse_unmerged_branch};
 use crate::commands::sweep;
@@ -42,6 +42,8 @@ struct Row {
     unpushed: Option<bool>,
     merged: Option<bool>,
     landed: Option<bool>,
+    ahead_behind: Option<AheadBehind>,
+    upstream_gone: Option<bool>,
     locked: Option<String>,
     in_use: Option<Vec<ProcessRow>>,
     verdict: Verdict,
@@ -153,6 +155,8 @@ fn unreadable_row(path: &Path, role: Role, reasons: Vec<Reason>) -> Row {
         unpushed: None,
         merged: None,
         landed: None,
+        ahead_behind: None,
+        upstream_gone: None,
         locked: None,
         in_use: None,
         verdict: Verdict::Unknown,
@@ -232,6 +236,10 @@ fn row_for_live(path: &Path) -> Row {
             Some(Merged::NoBranch) | None => None,
         },
         landed: standing.as_ref().and_then(|standing| standing.landed),
+        upstream_gone: standing
+            .as_ref()
+            .and_then(|standing| standing.upstream_gone),
+        ahead_behind: standing.map(|standing| standing.ahead_behind),
         locked: locked.ok().flatten(),
         in_use: in_use.map(|holders| holders.into_iter().map(ProcessRow::from).collect()),
         verdict,

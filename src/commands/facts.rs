@@ -4,6 +4,8 @@
 
 use std::path::Path;
 
+use serde::Serialize;
+
 use crate::commands::remove::{adds_nothing, is_default_branch, upstream_remote};
 use crate::git::{Git, shown};
 use crate::outcome::CannotTell;
@@ -14,6 +16,30 @@ use crate::worktree::Checkout;
 pub struct Standing {
     /// Whether the work is on the default branch.
     pub landed: Option<bool>,
+    pub ahead_behind: AheadBehind,
+    /// Whether the branch's configured upstream no longer exists. `None` when detached.
+    pub upstream_gone: Option<bool>,
+}
+
+/// How far HEAD is from the default branch and from the branch's upstream.
+#[derive(Debug, Default, PartialEq, Eq, Serialize)]
+pub struct AheadBehind {
+    pub default: Option<Counts>,
+    pub upstream: Option<Counts>,
+}
+
+/// Commits HEAD has that the other does not (`ahead`), and the reverse (`behind`).
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Counts {
+    pub ahead: u64,
+    pub behind: u64,
+}
+
+/// A branch's upstream, as configured and as last fetched.
+enum Upstream {
+    None,
+    Gone,
+    At(String),
 }
 
 /// Reads where the work in `checkout`, on `branch` (empty when detached), stands.
@@ -27,7 +53,68 @@ pub fn standing(checkout: &Checkout, branch: &str) -> Result<Standing, CannotTel
         }
         _ => None,
     };
-    Ok(Standing { landed })
+    let upstream = if branch.is_empty() {
+        None
+    } else {
+        Some(upstream(main, branch)?)
+    };
+    let between = |other: &str| match &head {
+        Some(_) => counts(&checkout.path, other).map(Some),
+        None => Ok(None),
+    };
+    let ahead_behind = AheadBehind {
+        default: match &default {
+            Some(default) => between(default)?,
+            None => None,
+        },
+        upstream: match &upstream {
+            Some(Upstream::At(reference)) => between(reference)?,
+            _ => None,
+        },
+    };
+    Ok(Standing {
+        landed,
+        ahead_behind,
+        upstream_gone: upstream.map(|upstream| matches!(upstream, Upstream::Gone)),
+    })
+}
+
+/// The branch's upstream: none configured, configured but deleted, or the ref it is at.
+fn upstream(main: &Path, branch: &str) -> Result<Upstream, CannotTell> {
+    let local = format!("refs/heads/{branch}");
+    let found = Git::at(
+        main,
+        [
+            "for-each-ref",
+            "--format=%(upstream)%00%(upstream:track,nobracket)",
+            local.as_str(),
+        ],
+    )
+    .probe(main)?;
+    let found = shown(&found);
+    let (reference, track) = found.split_once('\0').unwrap_or((found.as_str(), ""));
+    Ok(if reference.is_empty() {
+        Upstream::None
+    } else if track == "gone" {
+        Upstream::Gone
+    } else {
+        Upstream::At(reference.to_owned())
+    })
+}
+
+/// HEAD's distance from `other`, counted in the checkout.
+fn counts(wt: &Path, other: &str) -> Result<Counts, CannotTell> {
+    let range = format!("HEAD...{other}");
+    let found = Git::at(wt, ["rev-list", "--left-right", "--count", range.as_str()]).probe(wt)?;
+    let found = shown(&found);
+    let mut numbers = found.split_whitespace().map(str::parse::<u64>);
+    match (numbers.next(), numbers.next(), numbers.next()) {
+        (Some(Ok(ahead)), Some(Ok(behind)), None) => Ok(Counts { ahead, behind }),
+        _ => Err(CannotTell::new(format!(
+            "worktree: cannot inspect {}: git rev-list gave {found:?} for {range}",
+            wt.display()
+        ))),
+    }
 }
 
 /// The commit HEAD points at, or `None` on an unborn branch.
