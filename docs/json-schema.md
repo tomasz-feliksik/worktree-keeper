@@ -78,6 +78,11 @@ and the `could_not_check` entry stays listed beside it. The verdict is `unknown`
       "unpushed": false,
       "merged": true,
       "landed": false,
+      "ahead_behind": {
+        "default": { "ahead": 3, "behind": 1 },
+        "upstream": { "ahead": 1, "behind": 0 }
+      },
+      "upstream_gone": false,
       "locked": null,
       "in_use": [{ "pid": 4242, "name": "claude" }],
       "verdict": "refused",
@@ -87,20 +92,22 @@ and the `could_not_check` entry stays listed beside it. The verdict is `unknown`
 }
 ```
 
-| Field      | Type                         | `null` means                                                     |
-| ---------- | ---------------------------- | ---------------------------------------------------------------- |
-| `role`     | string                       | Never null: `main`, `linked` or `orphan`                         |
-| `path`     | string                       | Never null                                                       |
-| `repo`     | string or null               | Could not be read                                                |
-| `branch`   | string or null               | Detached, or could not be read                                   |
-| `dirty`    | boolean or null              | Could not be read                                                |
-| `unpushed` | boolean or null              | Could not be read                                                |
-| `merged`   | boolean or null              | Could not be read, there is no branch, or the main checkout      |
-| `landed`   | boolean or null              | Does not apply, or could not be read: see below                  |
-| `locked`   | string or null               | Not locked. A string is the lock's reason, and can be empty      |
-| `in_use`   | array or null                | Could not be read. An empty array means nothing is running there |
-| `verdict`  | as above                     | Never null. Any field that could not be read makes it `unknown`  |
-| `reasons`  | array of `{ kind, message }` | Never null                                                       |
+| Field           | Type                         | `null` means                                                     |
+| --------------- | ---------------------------- | ---------------------------------------------------------------- |
+| `role`          | string                       | Never null: `main`, `linked` or `orphan`                         |
+| `path`          | string                       | Never null                                                       |
+| `repo`          | string or null               | Could not be read                                                |
+| `branch`        | string or null               | Detached, or could not be read                                   |
+| `dirty`         | boolean or null              | Could not be read                                                |
+| `unpushed`      | boolean or null              | Could not be read                                                |
+| `merged`        | boolean or null              | Could not be read, there is no branch, or the main checkout      |
+| `landed`        | boolean or null              | Does not apply, or could not be read: see below                  |
+| `ahead_behind`  | object or null               | Could not be read, or an orphan row                              |
+| `upstream_gone` | boolean or null              | Detached, could not be read, or an orphan row                    |
+| `locked`        | string or null               | Not locked. A string is the lock's reason, and can be empty      |
+| `in_use`        | array or null                | Could not be read. An empty array means nothing is running there |
+| `verdict`       | as above                     | Never null. Any field that could not be read makes it `unknown`  |
+| `reasons`       | array of `{ kind, message }` | Never null                                                       |
 
 With no path, the first row is the repository's main checkout, from the main checkout and from a linked worktree alike.
 It shows its branch and state like any other row, with verdict `refused` and the reason `main_worktree`, because the
@@ -117,6 +124,13 @@ tree test. The default branch is the remote's, as last fetched: the target of `r
 `<remote>` is the branch's own remote, or `origin`. Without one it is the local `init.defaultBranch`, `main` or
 `master`, the first that exists. Nothing is fetched, so `landed` is as fresh as the last fetch. A branch pushed to its
 upstream and never merged shows `merged: true` and `landed: false`: removal would not lose it, and it has not landed.
+
+`ahead_behind.default` counts the commits HEAD has that the default branch lacks (`ahead`) and the reverse (`behind`),
+against the same default branch as `landed`; it is `null` when there is no default branch or the branch is unborn.
+`ahead_behind.upstream` counts the same against the branch's upstream as last fetched; it is `null` when detached, when
+no upstream is configured, and when the upstream is gone. `upstream_gone` is true when an upstream is configured and its
+remote-tracking ref no longer exists, which is what a request merged and deleted on the forge leaves behind after a
+fetch with pruning; false when none is configured; `null` when detached.
 
 `landed` is `null` on the default branch itself, on an unborn branch, when no default branch can be found, and on an
 orphan row. When it could not be read, it is `null` and the verdict is `unknown`.
