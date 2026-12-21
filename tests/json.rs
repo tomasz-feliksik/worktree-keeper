@@ -334,3 +334,51 @@ fn status_of_the_main_checkout_names_its_branch_and_state() {
     assert_eq!(row["verdict"], "refused");
     assert_eq!(row["reasons"][0]["kind"], "main_worktree");
 }
+
+/// `worktree <args>` run from inside `dir`, with no path argument.
+fn worktree_in(dir: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_worktree"))
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn status_lists_the_main_checkout_first_from_either_side() {
+    let repo = Repo::new("main-first");
+    for from in [repo.main(), repo.worktree()] {
+        let output = worktree_in(&from, &["status", "--json"]);
+        let json = document(&output);
+        assert_eq!(output.status.code(), Some(0), "{json}");
+        let rows = json["worktrees"].as_array().unwrap();
+        assert_eq!(rows.len(), 2, "{json}");
+        assert_eq!(rows[0]["role"], "main", "{json}");
+        assert!(rows[0]["path"].as_str().unwrap().ends_with("/main"));
+        assert_eq!(rows[0]["branch"], "main");
+        assert_eq!(rows[0]["verdict"], "refused");
+        assert_eq!(rows[0]["reasons"][0]["kind"], "main_worktree");
+        assert_eq!(rows[1]["role"], "linked", "{json}");
+        assert_eq!(rows[1]["verdict"], "removable", "{json}");
+    }
+}
+
+#[test]
+fn status_lists_the_main_checkout_first_in_text_too() {
+    let repo = Repo::new("main-first-text");
+    let output = worktree_in(&repo.worktree(), &["status"]);
+    let text = String::from_utf8(output.stdout).unwrap();
+    let lines: Vec<&str> = text.lines().filter(|line| line.contains('/')).collect();
+    assert!(lines[0].contains("/main"), "{text}");
+    assert!(lines[1].contains("/wt"), "{text}");
+}
+
+#[test]
+fn status_calls_a_directory_with_a_dangling_git_file_an_orphan() {
+    let repo = Repo::new("orphan-role");
+    let pool = repo.dir.join("pool");
+    fs::create_dir_all(pool.join("lost")).unwrap();
+    fs::write(pool.join("lost/.git"), "gitdir: /nonexistent/nowhere\n").unwrap();
+    let json = document(&worktree(&["status", "--json"], &pool));
+    assert_eq!(json["worktrees"][0]["role"], "orphan", "{json}");
+}

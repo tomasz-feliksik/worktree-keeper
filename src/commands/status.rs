@@ -33,6 +33,7 @@ struct Report {
 
 #[derive(Debug, Serialize)]
 struct Row {
+    role: Role,
     path: String,
     repo: Option<String>,
     branch: Option<String>,
@@ -43,6 +44,16 @@ struct Row {
     in_use: Option<Vec<ProcessRow>>,
     verdict: Verdict,
     reasons: Vec<Reason>,
+}
+
+/// What a row is: the repository's main checkout, one of its linked worktrees, or a
+/// directory whose `.git` file points at a git directory that is gone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Role {
+    Main,
+    Linked,
+    Orphan,
 }
 
 #[derive(Debug, Serialize)]
@@ -83,13 +94,17 @@ pub fn run(path: Option<PathBuf>, format: Format) -> Outcome {
 }
 
 /// A path that is a worktree shows only it, and any other directory is surveyed. With no
-/// path: this repository's worktrees, wherever they live, and any orphans beside them.
+/// path: the main checkout first, then this repository's linked worktrees, wherever they
+/// live, and any orphans beside them.
 fn rows_for(path: Option<PathBuf>) -> Outcome<Vec<Row>> {
     let Some(path) = path else {
         let common = placement::common_here()?;
         let found = survey_if_present(&placement::dir_for(&common)?)?;
-        let live = placement::linked_worktrees(&parent_of(&common)?)?;
-        return Ok(rows_of(&live, &found.orphans));
+        let main = parent_of(&common)?;
+        let live = placement::linked_worktrees(&main)?;
+        let mut rows = vec![row_for_live(&main)];
+        rows.extend(rows_of(&live, &found.orphans));
+        return Ok(rows);
     };
     if paths::exists(&path.join(".git"))? {
         return Ok(vec![row_for_live(&path)]);
@@ -123,11 +138,12 @@ fn row_for_orphan(path: &Path) -> Row {
             path.display()
         ),
     };
-    unreadable_row(path, vec![reason])
+    unreadable_row(path, Role::Orphan, vec![reason])
 }
 
-fn unreadable_row(path: &Path, reasons: Vec<Reason>) -> Row {
+fn unreadable_row(path: &Path, role: Role, reasons: Vec<Reason>) -> Row {
     Row {
+        role,
         path: path.display().to_string(),
         repo: None,
         branch: None,
@@ -147,10 +163,16 @@ fn row_for_live(path: &Path) -> Row {
     let checkout = match Checkout::resolve(path) {
         Ok(checkout) => checkout,
         Err(stop) => {
-            let mut row = unreadable_row(path, Reason::all(&stop));
+            // Git listed it, or it holds a .git that resolves: a worktree it could not read.
+            let mut row = unreadable_row(path, Role::Linked, Reason::all(&stop));
             row.verdict = Verdict::of(&stop);
             return row;
         }
+    };
+    let role = if checkout.is_main() {
+        Role::Main
+    } else {
+        Role::Linked
     };
     let wt = checkout.path.clone();
     let main_checkout = checkout.main_checkout.clone();
@@ -190,6 +212,7 @@ fn row_for_live(path: &Path) -> Row {
         ..
     } = facets;
     Row {
+        role,
         path: wt.display().to_string(),
         repo: Some(main_checkout.display().to_string()),
         branch: branch.ok().filter(|name| !name.is_empty()),

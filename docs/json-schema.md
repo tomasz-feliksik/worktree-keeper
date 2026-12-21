@@ -70,6 +70,7 @@ and the `could_not_check` entry stays listed beside it. The verdict is `unknown`
   "schema_version": 1,
   "worktrees": [
     {
+      "role": "linked",
       "path": "/home/me/worktrees/repo/feat-x",
       "repo": "/home/me/code/repo",
       "branch": "feat/x",
@@ -87,16 +88,23 @@ and the `could_not_check` entry stays listed beside it. The verdict is `unknown`
 
 | Field      | Type                         | `null` means                                                     |
 | ---------- | ---------------------------- | ---------------------------------------------------------------- |
+| `role`     | string                       | Never null: `main`, `linked` or `orphan`                         |
 | `path`     | string                       | Never null                                                       |
 | `repo`     | string or null               | Could not be read                                                |
 | `branch`   | string or null               | Detached, or could not be read                                   |
 | `dirty`    | boolean or null              | Could not be read                                                |
 | `unpushed` | boolean or null              | Could not be read                                                |
-| `merged`   | boolean or null              | Could not be read, or there is no branch                         |
+| `merged`   | boolean or null              | Could not be read, there is no branch, or the main checkout      |
 | `locked`   | string or null               | Not locked. A string is the lock's reason, and can be empty      |
 | `in_use`   | array or null                | Could not be read. An empty array means nothing is running there |
 | `verdict`  | as above                     | Never null. Any field that could not be read makes it `unknown`  |
 | `reasons`  | array of `{ kind, message }` | Never null                                                       |
+
+With no path, the first row is the repository's main checkout, from the main checkout and from a linked worktree alike.
+It shows its branch and state like any other row, with verdict `refused` and the reason `main_worktree`, because the
+main checkout is never removed; it does not change the exit status. The linked worktrees and any orphans follow, sorted
+by path. `role` says which a row is: `main`, `linked`, or `orphan` for a directory whose `.git` file points at a git
+directory that is gone.
 
 `merged` is true for a branch `worktree remove` would delete without `--force`: one that `git branch -d` accepts, or one
 with nothing its target lacks, because it was squashed or rebased.
