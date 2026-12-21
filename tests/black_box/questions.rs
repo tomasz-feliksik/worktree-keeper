@@ -376,15 +376,19 @@ fn status_lists_every_worktree() {
         out.contains(&elsewhere),
         "a worktree outside the directory is missing: {out}"
     );
+    // Rows start at the margin; the header is the first line, and reasons are indented.
+    let rows: Vec<&str> = out
+        .lines()
+        .skip(1)
+        .filter(|line| !line.starts_with(' '))
+        .collect();
     assert_eq!(
-        out.lines().count(),
+        rows.len(),
         4,
         "expected the main checkout and three worktrees: {out}"
     );
     assert!(
-        out.lines()
-            .next()
-            .is_some_and(|line| line.contains(main.as_str())),
+        rows[0].ends_with(main.as_str()),
         "the main checkout is not the first row: {out}"
     );
 
@@ -530,7 +534,12 @@ fn status_shows_every_worktree_in_columns_with_its_reasons_beneath() {
         ["refused", "dirty", "1?", "landed"],
         "{out}"
     );
-    assert_eq!(below(&dirty.path).len(), 1, "{out}");
+    assert_eq!(
+        below(&dirty.path).len(),
+        2,
+        "the reason, then git's line, indented: {out}"
+    );
+    assert_eq!(below(&dirty.path)[1], "?? scratch", "{out}");
     assert!(below(&dirty.path)[0].starts_with("✗ dirty: "), "{out}");
 
     assert_eq!(

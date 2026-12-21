@@ -2,6 +2,8 @@
 //! Changes nothing. Anything that could not be read is `null` in the JSON and makes the
 //! verdict `unknown`, never `removable`. See docs/json-schema.md.
 
+mod text;
+
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -46,6 +48,12 @@ struct Row {
     ahead_behind: Option<AheadBehind>,
     upstream_gone: Option<bool>,
     last_commit: Option<String>,
+    /// `last_commit` in seconds since the epoch, for the text view's age.
+    #[serde(skip)]
+    committed_at: Option<i64>,
+    /// HEAD was read and is on no branch.
+    #[serde(skip)]
+    detached: bool,
     locked: Option<String>,
     in_use: Option<Vec<ProcessRow>>,
     verdict: Verdict,
@@ -162,6 +170,8 @@ fn unreadable_row(path: &Path, role: Role, reasons: Vec<Reason>) -> Row {
         ahead_behind: None,
         upstream_gone: None,
         last_commit: None,
+        committed_at: None,
+        detached: false,
         locked: None,
         in_use: None,
         verdict: Verdict::Unknown,
@@ -235,6 +245,7 @@ fn row_for_live(path: &Path) -> Row {
         role,
         path: wt.display().to_string(),
         repo: Some(main_checkout.display().to_string()),
+        detached: branch.as_ref().is_ok_and(String::is_empty),
         branch: branch.ok().filter(|name| !name.is_empty()),
         dirty,
         changes,
@@ -250,7 +261,12 @@ fn row_for_live(path: &Path) -> Row {
             .and_then(|standing| standing.upstream_gone),
         last_commit: standing
             .as_ref()
-            .and_then(|standing| standing.last_commit.clone()),
+            .and_then(|standing| standing.last_commit.as_ref())
+            .map(|time| time.iso.clone()),
+        committed_at: standing
+            .as_ref()
+            .and_then(|standing| standing.last_commit.as_ref())
+            .map(|time| time.unix),
         ahead_behind: standing.map(|standing| standing.ahead_behind),
         locked: locked.ok().flatten(),
         in_use: in_use.map(|holders| holders.into_iter().map(ProcessRow::from).collect()),
@@ -318,18 +334,13 @@ fn holds_unpushed(gitdir: &Path) -> Result<bool, CannotTell> {
 }
 
 fn print_text(rows: &[Row]) {
-    for row in rows {
-        let branch = row.branch.as_deref().unwrap_or("(no branch)");
-        let verdict = match row.verdict {
-            Verdict::Removable => "removable",
-            Verdict::Refused => "refused",
-            Verdict::Unknown => "unknown",
-        };
-        let why = row
-            .reasons
-            .first()
-            .map_or(String::new(), |reason| format!(" — {}", reason.kind));
-        say::print_text_line(&format!("{verdict:<9} {branch:<30} {}{why}", row.path));
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| {
+            i64::try_from(since.as_secs()).unwrap_or(i64::MAX)
+        });
+    for line in text::render(rows, now) {
+        say::print_text_line(&line);
     }
 }
 

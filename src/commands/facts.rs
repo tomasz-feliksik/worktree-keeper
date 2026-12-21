@@ -19,8 +19,15 @@ pub struct Standing {
     pub ahead_behind: AheadBehind,
     /// Whether the branch's configured upstream no longer exists. `None` when detached.
     pub upstream_gone: Option<bool>,
-    /// When HEAD was committed, in ISO 8601. `None` on an unborn branch.
-    pub last_commit: Option<String>,
+    /// When HEAD was committed. `None` on an unborn branch.
+    pub last_commit: Option<CommitTime>,
+}
+
+/// A committer date as git writes it, in ISO 8601, and in seconds since the epoch.
+#[derive(Debug, PartialEq, Eq)]
+pub struct CommitTime {
+    pub iso: String,
+    pub unix: i64,
 }
 
 /// How far HEAD is from the default branch and from the branch's upstream.
@@ -88,16 +95,24 @@ pub fn standing(checkout: &Checkout, branch: &str) -> Result<Standing, CannotTel
 
 /// The committer date of `commit`: only the commit, never the files' times, so that a
 /// question never costs a walk over a worktree's build directories.
-fn committed(wt: &Path, commit: &str) -> Result<String, CannotTell> {
-    let found = Git::at(wt, ["show", "--no-patch", "--format=%cI", commit]).probe(wt)?;
+fn committed(wt: &Path, commit: &str) -> Result<CommitTime, CannotTell> {
+    let found = Git::at(wt, ["show", "--no-patch", "--format=%cI %ct", commit]).probe(wt)?;
     let found = shown(&found);
-    if found.is_empty() {
-        return Err(CannotTell::new(format!(
-            "worktree: cannot inspect {}: git show gave no commit date for {commit}",
-            wt.display()
-        )));
+    match found.split_once(' ') {
+        Some((iso, unix)) if !iso.is_empty() => {
+            if let Ok(unix) = unix.parse() {
+                return Ok(CommitTime {
+                    iso: iso.to_owned(),
+                    unix,
+                });
+            }
+        }
+        _ => {}
     }
-    Ok(found)
+    Err(CannotTell::new(format!(
+        "worktree: cannot inspect {}: git show gave {found:?} for the date of {commit}",
+        wt.display()
+    )))
 }
 
 /// The branch's upstream: none configured, configured but deleted, or the ref it is at.
