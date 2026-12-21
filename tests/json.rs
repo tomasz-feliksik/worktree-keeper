@@ -277,3 +277,45 @@ fn move_json_reports_a_refusal_with_its_kind() {
     assert_eq!(json["moved"], Value::Null);
     assert_eq!(json["reasons"][0]["kind"], "main_worktree");
 }
+
+#[test]
+fn status_names_every_reason_with_the_unmerged_branch_last() {
+    let repo = Repo::new("every-reason");
+    let wt = repo.worktree();
+    fs::write(wt.join("new"), "x").unwrap();
+    for args in [
+        vec!["add", "new"],
+        vec![
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "-qm",
+            "work",
+        ],
+    ] {
+        assert!(
+            Command::new("git")
+                .arg("-C")
+                .arg(&wt)
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    fs::write(wt.join("scratch"), "x").unwrap();
+    let output = worktree(&["status", "--json"], &wt);
+    let json = document(&output);
+    assert_eq!(output.status.code(), Some(0), "{json}");
+    let row = &json["worktrees"][0];
+    assert_eq!(row["verdict"], "refused");
+    let kinds: Vec<&str> = row["reasons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|reason| reason["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["dirty", "unmerged_branch"], "{json}");
+}

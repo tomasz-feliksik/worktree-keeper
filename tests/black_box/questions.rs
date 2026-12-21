@@ -2,8 +2,8 @@
 //! and that saying it writes nothing.
 
 use crate::support::{
-    Sandbox, append, exists, in_order, is_dir, is_file, mkdir, paths_under, ran, rm, tree_state,
-    write,
+    Sandbox, append, exists, in_order, is_dir, is_file, kinds, mkdir, paths_under, ran, rm,
+    tree_state, write,
 };
 
 // check changes nothing on disk, even where guard would clear metadata. The file is touched
@@ -405,4 +405,42 @@ fn status_lists_every_worktree() {
     let outside = s.run(&["status"]);
     outside.rc(1);
     outside.err_has("not inside a git repository");
+}
+
+// Every reason a worktree is refused for is named, in the order the checks run, so that
+// fixing one never reveals another that was already there. A submodule commit no remote
+// has also moves the pointer: both are true, so both are named.
+#[test]
+fn check_names_every_reason_a_worktree_is_refused_for() {
+    let s = Sandbox::with_project();
+    let wt = s.worktree("many");
+    s.run(&["lock", "--reason", "agent-7", &wt.path]).rc(0);
+    write(wt.file("scratch"), "x\n");
+    s.commit_in_submodule(&wt);
+    let checked = s.run(&["check", "--json", &wt.path]);
+    checked.rc(1);
+    assert_eq!(
+        kinds(&checked.out),
+        ["locked", "dirty", "unpushed_submodule", "submodule_pointer"],
+        "{}",
+        checked.out
+    );
+}
+
+// --force drops only what it covers: the lock and the unpushed submodule commit stay.
+#[test]
+fn check_force_names_every_reason_force_does_not_cover() {
+    let s = Sandbox::with_project();
+    let wt = s.worktree("forced");
+    s.run(&["lock", "--reason", "agent-7", &wt.path]).rc(0);
+    write(wt.file("scratch"), "x\n");
+    s.commit_in_submodule(&wt);
+    let checked = s.run(&["check", "--force", "--json", &wt.path]);
+    checked.rc(1);
+    assert_eq!(
+        kinds(&checked.out),
+        ["locked", "unpushed_submodule"],
+        "{}",
+        checked.out
+    );
 }

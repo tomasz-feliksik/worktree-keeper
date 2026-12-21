@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use crate::commands::guard::{self, Cleared, OwnChanges, Rules};
 use crate::git::{Git, shown, trimmed};
-use crate::outcome::{CannotTell, Outcome, RefusalKind, Stop};
+use crate::outcome::{CannotTell, Checks, Outcome, RefusalKind, Stop};
 use crate::placement;
 use crate::say::{Sink, say};
 use crate::temp::TempDir;
@@ -26,15 +26,27 @@ pub enum BranchFate {
 
 pub fn run(path: &Path, rules: Rules, fate: BranchFate) -> Outcome {
     let own_changes = rules.own_changes;
-    let default = fate != BranchFate::Keep && on_default_branch(&LinkedWorktree::resolve(path)?)?;
-    let fate = if default { BranchFate::Keep } else { fate };
-    // Before the guard, which empties submodules: "refused" must mean nothing happened.
-    let integrated = if own_changes == OwnChanges::MustBeClean && fate != BranchFate::Keep {
-        refuse_unmerged_branch(&LinkedWorktree::resolve(path)?)? == Merged::Integrated
+    let worktree = LinkedWorktree::resolve(path)?;
+    // Every check before the guard empties submodules: "refused" must mean nothing
+    // happened, and it names every reason, the unmerged branch last.
+    let mut checks = Checks::default();
+    let clearance = checks.keep(guard::assess(&worktree, rules));
+    let default = if fate == BranchFate::Keep {
+        Some(false)
     } else {
-        false
+        checks.keep(on_default_branch(&worktree))
     };
-    let (worktree, cleared) = guard::prepare(path, rules)?;
+    let integrated = match default {
+        Some(false) if own_changes == OwnChanges::MustBeClean && fate != BranchFate::Keep => checks
+            .keep(refuse_unmerged_branch(&worktree))
+            .map(|merged| merged == Merged::Integrated),
+        Some(_) => Some(false),
+        None => None,
+    };
+    let ((clearance, default), integrated) =
+        checks.finish_with(clearance.zip(default).zip(integrated))?;
+    let fate = if default { BranchFate::Keep } else { fate };
+    let (worktree, cleared) = guard::clear_assessed(worktree, clearance, rules)?;
     let wt = &worktree.path;
     let main = &worktree.main_checkout;
     let branch = shown(&Git::at(wt, ["branch", "--show-current"]).probe(wt)?);

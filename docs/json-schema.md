@@ -17,11 +17,11 @@ if it holds U+FFFD. A usage error (exit 2) is reported by `clap` and produces no
 
 ## `verdict`
 
-| Value       | Means                                             | `check` exits |
-| ----------- | ------------------------------------------------- | ------------- |
-| `removable` | Every check ran, and every check passed           | 0             |
-| `refused`   | A check ran, and the answer is no                 | 1             |
-| `unknown`   | A check could not run. **Never treat it as safe** | 3             |
+| Value       | Means                                                               | `check` exits |
+| ----------- | ------------------------------------------------------------------- | ------------- |
+| `removable` | Every check ran, and every check passed                             | 0             |
+| `refused`   | A check ran, and the answer is no                                   | 1             |
+| `unknown`   | A check could not run, and none refused. **Never treat it as safe** | 3             |
 
 ## `check --json <path>`
 
@@ -34,9 +34,14 @@ if it holds U+FFFD. A usage error (exit 2) is reported by `clap` and produces no
 }
 ```
 
-`check` stops at the first thing it finds, as `guard` does, so `reasons` holds one entry when the verdict is not
-`removable`, and none when it is. It is an array so that reporting several later is not a breaking change. `message` is
-for people; act on `kind`.
+`check` runs every check, as `guard` does, and `reasons` holds one entry for each that refused or could not run, in the
+order they run: `locked`, `in_use`, `dirty`, `detached_commits`, `dirty_submodule`, `stranded_differs` or
+`stranded_untraceable`, `unpushed_submodule`, `submodule_pointer`. `status` and `remove` add `unmerged_branch` last. A
+check that needs what another could not read is skipped, and the one that could not read it is named. `reasons` is empty
+only when the verdict is `removable`. `message` is for people; act on `kind`.
+
+A refusal outranks a check that could not run: one "no" settles the answer, so the verdict is `refused` and the exit 1,
+and the `could_not_check` entry stays listed beside it. The verdict is `unknown` only when no entry refuses.
 
 | `kind`                 | Means                                                                         |
 | ---------------------- | ----------------------------------------------------------------------------- |
@@ -122,9 +127,9 @@ as `git ls-files --others --ignored --directory` gives it, and the first file in
 are relative to the new path. `move` changed none of them and knows nothing of what made them, so remaking them (a
 virtualenv, a build directory, a path-keyed approval) is the caller's step. An empty array means none does.
 
-| `moved`            | `reasons` | Exit | Means                                                                                                                                                          |
-| ------------------ | --------- | ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `{ "from", "to" }` | empty     | 0    | Moved, and every check after the move matched the snapshot before it                                                                                           |
-| `null`             | empty     | 0    | Already there; nothing changed                                                                                                                                 |
-| `null`             | one entry | 1    | Refused before anything changed: `main_worktree`, `locked`, `in_use`, `destination_exists`, …                                                                  |
-| `null`             | one entry | 3    | `could_not_check`. Before the move: nothing changed. After it: the worktree may be at the new path, and the message names it and where both snapshots are kept |
+| `moved`            | `reasons`   | Exit | Means                                                                                                                                                          |
+| ------------------ | ----------- | ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `{ "from", "to" }` | empty       | 0    | Moved, and every check after the move matched the snapshot before it                                                                                           |
+| `null`             | empty       | 0    | Already there; nothing changed                                                                                                                                 |
+| `null`             | one or more | 1    | Refused before anything changed: `main_worktree`, or each of `locked`, `in_use`, `destination_exists` that applies, in that order                              |
+| `null`             | one entry   | 3    | `could_not_check`. Before the move: nothing changed. After it: the worktree may be at the new path, and the message names it and where both snapshots are kept |

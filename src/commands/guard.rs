@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 
 use crate::git::{Git, flag, records, shown, trimmed, trimmed_path};
 use crate::in_use;
-use crate::outcome::{CannotTell, Outcome, RefusalKind, Stop};
+use crate::outcome::{CannotTell, Checks, Outcome, RefusalKind, Stop};
 use crate::paths::{self, cannot_read};
 use crate::say::{Sink, say};
 use crate::submodules::{self, nested_in};
@@ -98,6 +98,16 @@ pub fn run(path: Option<PathBuf>, rules: Rules) -> Outcome {
 pub fn prepare(path: &Path, rules: Rules) -> Outcome<(LinkedWorktree, Cleared)> {
     let worktree = LinkedWorktree::resolve(path)?;
     let clearance = assess(&worktree, rules)?;
+    clear_assessed(worktree, clearance, rules)
+}
+
+/// The clearing half of [`prepare`], for a caller that ran checks of its own beside
+/// [`assess`] and found nothing either.
+pub fn clear_assessed(
+    worktree: LinkedWorktree,
+    clearance: Clearance,
+    rules: Rules,
+) -> Outcome<(LinkedWorktree, Cleared)> {
     if rules.running == RunningProcesses::Ignore {
         report_left_running(&worktree.path);
     }
@@ -196,138 +206,174 @@ fn report_left_running(wt: &Path) {
     }
 }
 
-/// Every check, changing nothing on disk.
+/// Every check, changing nothing on disk. Each runs whatever the others found, so that a
+/// refusal names every reason, in this order. A check that needs what another could not
+/// read is the only one skipped, and the one that could not read it is named.
 pub fn assess(worktree: &LinkedWorktree, rules: Rules) -> Outcome<Clearance> {
     let wt = &worktree.path;
-    if let Some(reason) = lock_reason(worktree)? {
-        return Err(Stop::refused_as(
-            RefusalKind::Locked,
-            format!(
-                "{} is locked ({}) — release it with 'worktree unlock {}' once nothing depends on it",
-                wt.display(),
-                if reason.is_empty() {
-                    "no reason given"
-                } else {
-                    &reason
-                },
-                wt.display()
-            ),
-        ));
-    }
+    let mut checks = Checks::default();
+    checks.keep(refuse_locked(worktree));
     if rules.running == RunningProcesses::Refuse {
-        let holders = in_use::holders(wt)?;
-        if !holders.is_empty() {
-            let named: Vec<_> = holders.iter().map(ToString::to_string).collect();
-            return Err(Stop::refused_as(
-                RefusalKind::InUse,
-                format!(
-                    "{} is in use by {} — stop them, or run this from outside the worktree if the tool closes its own panes, or pass --ignore-in-use if you own them",
-                    wt.display(),
-                    named.join(", ")
-                ),
-            ));
-        }
+        checks.keep(refuse_in_use(wt));
     }
     if rules.own_changes == OwnChanges::MustBeClean {
-        refuse_own_work(worktree)?;
+        checks.keep(refuse_dirty(wt));
+        checks.keep(refuse_detached_commits(worktree));
     }
 
-    let subs = submodules::populated(wt)?;
+    let subs = checks.keep(submodules::populated(wt));
     let mut live = Vec::new();
     let mut stranded = Vec::new();
-    for sub in &subs {
-        if submodules::is_stranded(&wt.join(sub))? {
-            stranded.push(sub.clone());
-        } else {
-            live.push(sub.clone());
+    for sub in subs.iter().flatten() {
+        match checks.keep(submodules::is_stranded(&wt.join(sub))) {
+            Some(true) => stranded.push(sub.clone()),
+            Some(false) => live.push(sub.clone()),
+            None => {}
         }
     }
     for sub in &live {
-        let dirty = status(&wt.join(sub))?;
-        if !dirty.is_empty() {
-            return Err(Stop::refused_as(
-                RefusalKind::DirtySubmodule,
-                format!(
-                    "submodule {} in {} has uncommitted changes — commit and push them there first:\n{}",
-                    sub.display(),
-                    wt.display(),
-                    shown(&dirty)
-                ),
-            ));
+        checks.keep(refuse_dirty_submodule(wt, sub));
+    }
+    if let Some(subs) = subs.as_deref().filter(|_| !stranded.is_empty()) {
+        let head = checks.keep(Git::at(wt, ["rev-parse", "HEAD"]).probe(wt));
+        if let Some(head) = head.map(|head| shown(&head)) {
+            for sub in &stranded {
+                checks.keep(verify_top_level_stranded(worktree, sub, subs, &head));
+            }
         }
     }
 
-    if !stranded.is_empty() {
-        let head = shown(&Git::at(wt, ["rev-parse", "HEAD"]).probe(wt)?);
-        for sub in &stranded {
-            verify_top_level_stranded(worktree, sub, &subs, &head)?;
-        }
-    }
-
-    for clone in submodules::module_gitdirs(&worktree.gitdir)? {
-        let pending = submodules::unpushed(&clone)?;
-        if !pending.is_empty() {
-            return Err(Stop::refused_as(
-                RefusalKind::UnpushedSubmodule,
-                format!(
-                    "{} holds commits no remote has — a submodule clone that exists only in this worktree; push them first:\n{}",
-                    clone.display(),
-                    shown(&pending)
-                ),
-            ));
-        }
+    let clones = checks.keep(submodules::module_gitdirs(&worktree.gitdir));
+    for clone in clones.iter().flatten() {
+        checks.keep(refuse_unpushed_clone(clone));
     }
 
     // After the submodule checks: an unpushed submodule commit is a pointer change too, and
-    // its own refusal, which --force does not cover, is the one to report.
+    // its own refusal, which --force does not cover, comes first.
     if rules.own_changes == OwnChanges::MustBeClean {
-        refuse_pointer_changes(wt)?;
+        checks.keep(refuse_pointer_changes(wt));
     }
 
-    let top_level = live
-        .iter()
-        .filter(|sub| !nested_in(sub, &subs))
-        .cloned()
-        .collect();
-    Ok(Clearance {
+    let top_level = subs.map(|subs| {
+        live.iter()
+            .filter(|sub| !nested_in(sub, &subs))
+            .cloned()
+            .collect()
+    });
+    checks.finish_with(top_level).map(|top_level| Clearance {
         top_level,
         stranded,
         live,
     })
 }
 
-/// What `--force` accepts losing: the worktree's uncommitted changes, and the commits only
-/// its detached HEAD holds.
-fn refuse_own_work(worktree: &LinkedWorktree) -> Outcome {
+/// A lock is someone's claim on the worktree. `--force` does not override it.
+fn refuse_locked(worktree: &LinkedWorktree) -> Outcome {
+    let Some(reason) = lock_reason(worktree)? else {
+        return Ok(());
+    };
     let wt = &worktree.path;
-    let dirty = status(wt)?;
-    if !dirty.is_empty() {
-        return Err(Stop::refused_as(
-            RefusalKind::Dirty,
-            format!(
-                "{} has uncommitted changes — commit them, or discard them with 'worktree remove --force {}':\n{}",
-                wt.display(),
-                wt.display(),
-                shown(&dirty)
-            ),
-        ));
-    }
-    let only_here = commits_only_head_holds(&worktree.gitdir)?;
-    if !only_here.is_empty() {
-        return Err(Stop::refused_as(
-            RefusalKind::DetachedCommits,
-            format!(
-                "{} is on a detached HEAD with commits no branch, tag or remote holds — keep them with 'git branch <name>', or discard them with 'worktree remove --force {}':\n{}",
-                wt.display(),
-                wt.display(),
-                shown(&only_here)
-            ),
-        ));
-    }
-    Ok(())
+    Err(Stop::refused_as(
+        RefusalKind::Locked,
+        format!(
+            "{} is locked ({}) — release it with 'worktree unlock {}' once nothing depends on it",
+            wt.display(),
+            if reason.is_empty() {
+                "no reason given"
+            } else {
+                &reason
+            },
+            wt.display()
+        ),
+    ))
 }
 
-/// What `--force` accepts losing, besides `refuse_own_work`'s: a gitlink moved and not
+/// A process working in the worktree. `--force` does not override it either.
+fn refuse_in_use(wt: &Path) -> Outcome {
+    let holders = in_use::holders(wt)?;
+    if holders.is_empty() {
+        return Ok(());
+    }
+    let named: Vec<_> = holders.iter().map(ToString::to_string).collect();
+    Err(Stop::refused_as(
+        RefusalKind::InUse,
+        format!(
+            "{} is in use by {} — stop them, or run this from outside the worktree if the tool closes its own panes, or pass --ignore-in-use if you own them",
+            wt.display(),
+            named.join(", ")
+        ),
+    ))
+}
+
+/// What `--force` accepts losing: the worktree's uncommitted changes.
+fn refuse_dirty(wt: &Path) -> Outcome {
+    let dirty = status(wt)?;
+    if dirty.is_empty() {
+        return Ok(());
+    }
+    Err(Stop::refused_as(
+        RefusalKind::Dirty,
+        format!(
+            "{} has uncommitted changes — commit them, or discard them with 'worktree remove --force {}':\n{}",
+            wt.display(),
+            wt.display(),
+            shown(&dirty)
+        ),
+    ))
+}
+
+/// What `--force` accepts losing: the commits only its detached HEAD holds.
+fn refuse_detached_commits(worktree: &LinkedWorktree) -> Outcome {
+    let only_here = commits_only_head_holds(&worktree.gitdir)?;
+    if only_here.is_empty() {
+        return Ok(());
+    }
+    let wt = &worktree.path;
+    Err(Stop::refused_as(
+        RefusalKind::DetachedCommits,
+        format!(
+            "{} is on a detached HEAD with commits no branch, tag or remote holds — keep them with 'git branch <name>', or discard them with 'worktree remove --force {}':\n{}",
+            wt.display(),
+            wt.display(),
+            shown(&only_here)
+        ),
+    ))
+}
+
+/// A live submodule's own uncommitted changes. `--force` does not cover them.
+fn refuse_dirty_submodule(wt: &Path, sub: &Path) -> Outcome {
+    let dirty = status(&wt.join(sub))?;
+    if dirty.is_empty() {
+        return Ok(());
+    }
+    Err(Stop::refused_as(
+        RefusalKind::DirtySubmodule,
+        format!(
+            "submodule {} in {} has uncommitted changes — commit and push them there first:\n{}",
+            sub.display(),
+            wt.display(),
+            shown(&dirty)
+        ),
+    ))
+}
+
+/// A submodule clone that exists only in this worktree, holding commits no remote has.
+fn refuse_unpushed_clone(clone: &Path) -> Outcome {
+    let pending = submodules::unpushed(clone)?;
+    if pending.is_empty() {
+        return Ok(());
+    }
+    Err(Stop::refused_as(
+        RefusalKind::UnpushedSubmodule,
+        format!(
+            "{} holds commits no remote has — a submodule clone that exists only in this worktree; push them first:\n{}",
+            clone.display(),
+            shown(&pending)
+        ),
+    ))
+}
+
+/// What `--force` accepts losing, besides `refuse_dirty`'s: a gitlink moved and not
 /// committed.
 fn refuse_pointer_changes(wt: &Path) -> Outcome {
     let moved = pointer_changes(wt)?;

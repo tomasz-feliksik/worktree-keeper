@@ -74,16 +74,119 @@ impl RefusalKind {
     }
 }
 
+/// One thing a check found that stops a command: the answer is no, or the check could
+/// not run.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Finding {
+    /// The tool looked, and the answer is no.
+    Refused { kind: RefusalKind, message: String },
+    /// The tool could not look.
+    CannotTell(CannotTell),
+}
+
+impl Finding {
+    /// This finding's `kind` in the `--json` schema.
+    #[must_use]
+    pub fn kind_name(&self) -> &'static str {
+        match self {
+            Self::Refused { kind, .. } => kind.name(),
+            Self::CannotTell(_) => "could_not_check",
+        }
+    }
+
+    #[must_use]
+    pub fn refuses(&self) -> bool {
+        matches!(self, Self::Refused { .. })
+    }
+}
+
+impl fmt::Display for Finding {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Refused { message, .. } => f.write_str(message),
+            Self::CannotTell(cannot_tell) => cannot_tell.fmt(f),
+        }
+    }
+}
+
+/// What the checks found, in the order they ran. Never empty: a command that found
+/// nothing did not stop.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Findings(Vec<Finding>);
+
+impl Findings {
+    fn one(finding: Finding) -> Self {
+        Self(vec![finding])
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &Finding> {
+        self.0.iter()
+    }
+
+    /// A refusal outranks a check that could not run: one "no" settles the answer, and
+    /// what could not be read is still listed beside it.
+    #[must_use]
+    pub fn refuse(&self) -> bool {
+        self.0.iter().any(Finding::refuses)
+    }
+}
+
+/// Runs checks one after another and keeps what each found, so that a stop names every
+/// reason rather than the first.
+#[derive(Debug, Default)]
+#[must_use]
+pub struct Checks {
+    found: Vec<Finding>,
+    usage: Option<String>,
+}
+
+impl Checks {
+    /// Keeps what a check found, and hands back what it read, if it read anything. A check
+    /// that needs what this one read runs only on `Some`.
+    pub fn keep<T>(&mut self, outcome: Result<T, impl Into<Stop>>) -> Option<T> {
+        match outcome.map_err(Into::into) {
+            Ok(value) => Some(value),
+            Err(Stop::Found(findings)) => {
+                self.found.extend(findings.0);
+                None
+            }
+            Err(Stop::Usage(message)) => {
+                self.usage.get_or_insert(message);
+                None
+            }
+        }
+    }
+
+    /// Everything the checks found, as one stop. Nothing found is success.
+    pub fn finish(self) -> Outcome {
+        if let Some(message) = self.usage {
+            return Err(Stop::Usage(message));
+        }
+        if self.found.is_empty() {
+            return Ok(());
+        }
+        Err(Stop::Found(Findings(self.found)))
+    }
+
+    /// What the checks read, once they found nothing. Every check that found nothing
+    /// read its answer, so `read` is then always there; if it is not, that is reported as
+    /// a check that could not run, never as success.
+    pub fn finish_with<T>(self, read: Option<T>) -> Outcome<T> {
+        self.finish()?;
+        read.ok_or_else(|| {
+            CannotTell::new("worktree: a check neither read its answer nor said why").into()
+        })
+    }
+}
+
 /// Why a command stopped short of success.
 #[derive(Debug, PartialEq, Eq)]
 #[must_use]
 pub enum Stop {
-    /// Exit 1: the tool looked, and the answer is no.
-    Refused { kind: RefusalKind, message: String },
+    /// Exit 1 if any finding refuses, else 3.
+    Found(Findings),
     /// Exit 2: the command line itself was wrong.
     Usage(String),
-    /// Exit 3: the tool could not look.
-    CannotTell(CannotTell),
 }
 
 impl Stop {
@@ -92,42 +195,41 @@ impl Stop {
     }
 
     pub fn refused_as(kind: RefusalKind, reason: impl fmt::Display) -> Self {
-        Self::Refused {
+        Self::Found(Findings::one(Finding::Refused {
             kind,
             message: format!("worktree: {reason}"),
-        }
-    }
-
-    /// This stop's `kind` in the `--json` schema.
-    #[must_use]
-    pub fn kind_name(&self) -> &'static str {
-        match self {
-            Self::Refused { kind, .. } => kind.name(),
-            Self::Usage(_) => "usage",
-            Self::CannotTell(_) => "could_not_check",
-        }
+        }))
     }
 
     pub fn status(&self) -> u8 {
         match self {
-            Self::Refused { .. } => 1,
+            Self::Found(findings) if findings.refuse() => 1,
             Self::Usage(_) => 2,
-            Self::CannotTell(_) => 3,
+            Self::Found(_) => 3,
         }
     }
 }
 
 impl From<CannotTell> for Stop {
     fn from(cannot_tell: CannotTell) -> Self {
-        Self::CannotTell(cannot_tell)
+        Self::Found(Findings::one(Finding::CannotTell(cannot_tell)))
     }
 }
 
+/// Each finding on its own line, in the order found.
 impl fmt::Display for Stop {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Refused { message, .. } | Self::Usage(message) => f.write_str(message),
-            Self::CannotTell(cannot_tell) => cannot_tell.fmt(f),
+            Self::Found(findings) => {
+                for (index, finding) in findings.iter().enumerate() {
+                    if index > 0 {
+                        f.write_str("\n")?;
+                    }
+                    finding.fmt(f)?;
+                }
+                Ok(())
+            }
+            Self::Usage(message) => f.write_str(message),
         }
     }
 }
@@ -162,6 +264,40 @@ mod tests {
     #[test]
     fn a_usage_error_exits_two() {
         assert_eq!(exit_status(&Err(Stop::Usage("bad".into()))), 2);
+    }
+
+    fn kinds(outcome: &Outcome) -> Vec<&'static str> {
+        match outcome {
+            Err(Stop::Found(findings)) => findings.iter().map(Finding::kind_name).collect(),
+            Err(Stop::Usage(_)) | Ok(()) => Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_refusal_outranks_a_check_that_could_not_run_and_both_are_named_in_order() {
+        let mut checks = Checks::default();
+        checks.keep::<()>(Err(CannotTell::new("could not read")));
+        checks.keep::<()>(Err(Stop::refused_as(RefusalKind::Dirty, "changed")));
+        let outcome = checks.finish();
+        assert_eq!(kinds(&outcome), ["could_not_check", "dirty"]);
+        assert_eq!(exit_status(&outcome), 1);
+    }
+
+    #[test]
+    fn checks_that_could_not_run_and_found_no_refusal_exit_three_naming_each() {
+        let mut checks = Checks::default();
+        checks.keep::<()>(Err(CannotTell::new("first")));
+        checks.keep::<()>(Err(CannotTell::new("second")));
+        let outcome = checks.finish();
+        assert_eq!(kinds(&outcome), ["could_not_check", "could_not_check"]);
+        assert_eq!(exit_status(&outcome), 3);
+    }
+
+    #[test]
+    fn checks_that_found_nothing_succeed_and_hand_back_what_they_read() {
+        let mut checks = Checks::default();
+        assert_eq!(checks.keep(Ok::<_, Stop>(7)), Some(7));
+        assert_eq!(checks.finish(), Ok(()));
     }
 
     #[test]

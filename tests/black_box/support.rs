@@ -424,6 +424,19 @@ pub fn running_as_root(sandbox: &Sandbox) -> bool {
         == 0
 }
 
+/// The `kind` of every reason in a `check --json` or `move --json` document, in order.
+#[track_caller]
+pub fn kinds(document: &str) -> Vec<String> {
+    let json: serde_json::Value = serde_json::from_str(document)
+        .unwrap_or_else(|error| panic!("not one JSON document ({error}): {document}"));
+    json["reasons"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no reasons in {document}"))
+        .iter()
+        .map(|reason| reason["kind"].as_str().unwrap_or_default().to_owned())
+        .collect()
+}
+
 /// Whether each piece appears, in this order.
 pub fn in_order(haystack: &str, pieces: &[&str]) -> bool {
     let mut rest = haystack;
