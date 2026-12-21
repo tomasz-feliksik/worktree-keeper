@@ -669,3 +669,56 @@ fn last_commit_is_null_on_an_unborn_branch() {
         "where the work stands was read: {row}"
     );
 }
+
+/// Every reason carries `fix`, a command or null.
+fn fixes(reasons: &Value) -> Vec<Value> {
+    reasons
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|reason| {
+            assert!(
+                reason.get("fix").is_some(),
+                "a reason without fix: {reason}"
+            );
+            reason["fix"].clone()
+        })
+        .collect()
+}
+
+#[test]
+fn a_lock_names_the_command_that_releases_it_and_a_choice_names_none() {
+    let repo = Repo::new("fix");
+    let wt = repo.worktree();
+    let lock = worktree(&["lock", "--reason", "agent-7"], &wt);
+    assert_eq!(lock.status.code(), Some(0));
+    fs::write(wt.join("scratch"), "x").unwrap();
+    let unlock = Value::from(format!(
+        "worktree unlock {}",
+        wt.canonicalize().unwrap().display()
+    ));
+
+    let check = document(&worktree(&["check", "--json"], &wt));
+    assert_eq!(
+        fixes(&check["reasons"]),
+        [unlock.clone(), Value::Null],
+        "{check}"
+    );
+
+    let status = status_row(&wt);
+    assert_eq!(
+        fixes(&status["reasons"]),
+        [unlock.clone(), Value::Null],
+        "{status}"
+    );
+
+    let moved = document(&worktree(&["move", "--json"], &wt));
+    assert_eq!(fixes(&moved["reasons"])[0], unlock, "{moved}");
+}
+
+#[test]
+fn the_main_checkout_reason_has_no_fix() {
+    let repo = Repo::new("fix-main");
+    let check = document(&worktree(&["check", "--json"], &repo.main()));
+    assert_eq!(fixes(&check["reasons"]), [Value::Null]);
+}
