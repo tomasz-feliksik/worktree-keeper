@@ -478,6 +478,8 @@ mod tests {
             .unwrap_or_else(|| {
                 panic!("the report does not say where the {label} snapshot is: {report}")
             });
+        // A person opens it from wherever they are, so it is named in full.
+        assert!(Path::new(path).is_absolute(), "{path} is not absolute");
         fs::read_to_string(path).unwrap()
     }
 
@@ -545,6 +547,11 @@ mod tests {
             kept.len(),
             1,
             "the report does not say where the snapshot is: {report}"
+        );
+        assert!(
+            Path::new(kept[0]).is_absolute(),
+            "{} is not absolute",
+            kept[0]
         );
         assert!(fs::metadata(kept[0]).is_ok(), "{} is not there", kept[0]);
     }
