@@ -250,7 +250,11 @@ mod tests {
         };
         let mut main = row(Role::Main, "/main");
         main.verdict = Verdict::Refused;
-        main.reasons = vec![reason("main_worktree", None)];
+        // `main` says main_worktree already; anything else on the main row is still shown.
+        main.reasons = vec![
+            reason("main_worktree", None),
+            reason("could_not_check", None),
+        ];
         let mut locked = row(Role::Linked, "/wt");
         locked.verdict = Verdict::Refused;
         locked.reasons = vec![
@@ -269,7 +273,12 @@ mod tests {
             "{lines:?}"
         );
         assert_eq!(
-            lines[3..],
+            lines[2], "    ✗ could_not_check: could_not_check message",
+            "{lines:?}"
+        );
+        assert!(lines[3].ends_with("/wt"), "{lines:?}");
+        assert_eq!(
+            lines[4..],
             [
                 "    ✗ locked: locked message",
                 "      fix: worktree unlock /wt",
