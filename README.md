@@ -11,7 +11,7 @@ looks first.
 
 ```bash
 worktree create feat/x            # add ../<repo>.worktrees/feat-x, set it up, print its path
-worktree status                   # every worktree of this repository, and whether it could go
+worktree status                   # every worktree of this repository, and whether it could go (also: list)
 worktree check <path>             # is its content safe to lose, and if not, why? Changes nothing
 worktree remove <path>            # check, then remove the worktree and its merged branch
 worktree sweep                    # list leftovers; deletes only with --apply

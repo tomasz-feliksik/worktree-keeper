@@ -53,6 +53,7 @@ enum Command {
     /// Print the identity of the worktree containing a directory
     Actor { dir: Option<PathBuf> },
     /// List this repository's worktrees, or a directory's, and whether each could be removed; changes nothing
+    #[command(visible_alias = "list")]
     Status {
         #[arg(long)]
         json: bool,

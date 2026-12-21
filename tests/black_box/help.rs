@@ -45,3 +45,36 @@ fn help_never_acts() {
         "--help or a mistyped option registered a worktree"
     );
 }
+
+// `list` is `status` under the name people look for: shown in --help, and the same
+// output and exit status for the same arguments, whatever they are.
+#[test]
+fn list_is_status_under_another_name() {
+    let s = Sandbox::with_project();
+    let main = &s.main;
+    let wt = s.create("listed");
+    let overview = s.run_in(main, &["--help"]);
+    overview.rc(0);
+    assert!(
+        overview.out.contains("aliases: list") || overview.out.contains("[alias: list]"),
+        "--help does not show the alias: {}",
+        overview.out
+    );
+    for args in [
+        vec![],
+        vec!["--json"],
+        vec![wt.as_str()],
+        vec!["--json", wt.as_str()],
+        vec!["--bogus"],
+    ] {
+        let status = s.run_in(main, &[&["status"], args.as_slice()].concat());
+        let list = s.run_in(main, &[&["list"], args.as_slice()].concat());
+        assert_eq!(list.rc, status.rc, "{args:?}");
+        assert_eq!(list.out, status.out, "{args:?}");
+        assert_eq!(
+            list.err.replace("worktree list", "worktree status"),
+            status.err,
+            "{args:?}"
+        );
+    }
+}

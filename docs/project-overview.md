@@ -84,7 +84,7 @@ removal is safe without the side effects of `guard`.
 
 ```text
 # Questions: never change anything
-worktree status [--json] [path]     every worktree and its state
+worktree status [--json] [path]     every worktree and its state; `worktree list` is the same command
 worktree check [--json] [--force] [--ignore-in-use] <path>      is its content safe to lose, and if not, why?
 worktree actor [dir]
 
