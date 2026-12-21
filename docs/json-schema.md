@@ -84,6 +84,7 @@ and the `could_not_check` entry stays listed beside it. The verdict is `unknown`
         "upstream": { "ahead": 1, "behind": 0 }
       },
       "upstream_gone": false,
+      "last_commit": "2026-12-21T13:55:31+01:00",
       "locked": null,
       "in_use": [{ "pid": 4242, "name": "claude" }],
       "verdict": "refused",
@@ -106,6 +107,7 @@ and the `could_not_check` entry stays listed beside it. The verdict is `unknown`
 | `landed`        | boolean or null              | Does not apply, or could not be read: see below                  |
 | `ahead_behind`  | object or null               | Could not be read, or an orphan row                              |
 | `upstream_gone` | boolean or null              | Detached, could not be read, or an orphan row                    |
+| `last_commit`   | string or null               | Unborn branch, could not be read, or an orphan row               |
 | `locked`        | string or null               | Not locked. A string is the lock's reason, and can be empty      |
 | `in_use`        | array or null                | Could not be read. An empty array means nothing is running there |
 | `verdict`       | as above                     | Never null. Any field that could not be read makes it `unknown`  |
@@ -138,6 +140,9 @@ against the same default branch as `landed`; it is `null` when there is no defau
 no upstream is configured, and when the upstream is gone. `upstream_gone` is true when an upstream is configured and its
 remote-tracking ref no longer exists, which is what a request merged and deleted on the forge leaves behind after a
 fetch with pruning; false when none is configured; `null` when detached.
+
+`last_commit` is the committer date of HEAD's commit, on a branch or detached, in ISO 8601 as git writes it. It is only
+the commit's time: no file is looked at, so the question costs one git call however large the worktree is.
 
 `landed` is `null` on the default branch itself, on an unborn branch, when no default branch can be found, and on an
 orphan row. When it could not be read, it is `null` and the verdict is `unknown`.

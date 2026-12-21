@@ -19,6 +19,8 @@ pub struct Standing {
     pub ahead_behind: AheadBehind,
     /// Whether the branch's configured upstream no longer exists. `None` when detached.
     pub upstream_gone: Option<bool>,
+    /// When HEAD was committed, in ISO 8601. `None` on an unborn branch.
+    pub last_commit: Option<String>,
 }
 
 /// How far HEAD is from the default branch and from the branch's upstream.
@@ -72,11 +74,30 @@ pub fn standing(checkout: &Checkout, branch: &str) -> Result<Standing, CannotTel
             _ => None,
         },
     };
+    let last_commit = match &head {
+        Some(head) => Some(committed(&checkout.path, head)?),
+        None => None,
+    };
     Ok(Standing {
         landed,
         ahead_behind,
         upstream_gone: upstream.map(|upstream| matches!(upstream, Upstream::Gone)),
+        last_commit,
     })
+}
+
+/// The committer date of `commit`: only the commit, never the files' times, so that a
+/// question never costs a walk over a worktree's build directories.
+fn committed(wt: &Path, commit: &str) -> Result<String, CannotTell> {
+    let found = Git::at(wt, ["show", "--no-patch", "--format=%cI", commit]).probe(wt)?;
+    let found = shown(&found);
+    if found.is_empty() {
+        return Err(CannotTell::new(format!(
+            "worktree: cannot inspect {}: git show gave no commit date for {commit}",
+            wt.display()
+        )));
+    }
+    Ok(found)
 }
 
 /// The branch's upstream: none configured, configured but deleted, or the ref it is at.

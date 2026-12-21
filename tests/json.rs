@@ -623,3 +623,49 @@ fn an_edit_git_status_hides_is_counted_as_unstaged() {
     assert_eq!(row["dirty"], true, "{row}");
     assert_eq!(row["changes"], changes(0, 1, 0, 0), "{row}");
 }
+
+#[test]
+fn last_commit_is_the_committer_date_of_head() {
+    let repo = Repo::new("last-commit");
+    let expected = git_in(&repo.main(), &["log", "-1", "--format=%cI", "HEAD"]);
+    assert_eq!(status_row(&repo.main())["last_commit"], expected.as_str());
+
+    // Authored long before it was committed, as a rebase or a cherry-pick leaves it.
+    let wt = repo.worktree();
+    fs::write(wt.join("picked"), "x").unwrap();
+    git_in(&wt, &["add", "picked"]);
+    let commit = Command::new("git")
+        .arg("-C")
+        .arg(&wt)
+        .args(["commit", "-qm", "picked"])
+        .env("GIT_AUTHOR_NAME", "t")
+        .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
+        .env("GIT_COMMITTER_NAME", "t")
+        .env("GIT_COMMITTER_EMAIL", "t@example.invalid")
+        .env("GIT_AUTHOR_DATE", "2020-01-01T00:00:00+00:00")
+        .env("GIT_COMMITTER_DATE", "2024-06-01T12:00:00+00:00")
+        .status()
+        .unwrap();
+    assert!(commit.success());
+    let committed = git_in(&wt, &["log", "-1", "--format=%cI", "HEAD"]);
+    assert!(committed.starts_with("2024-06-01T12:00:00"), "{committed}");
+    let row = status_row(&wt);
+    assert_eq!(row["last_commit"], committed.as_str(), "{row}");
+}
+
+#[test]
+fn last_commit_is_null_on_an_unborn_branch() {
+    let repo = Repo::new("unborn");
+    git_in(
+        &repo.main(),
+        &[
+            "worktree", "add", "-q", "--orphan", "-b", "fresh", "../fresh",
+        ],
+    );
+    let row = status_row(&repo.dir.join("fresh"));
+    assert_eq!(row["last_commit"], Value::Null, "{row}");
+    assert!(
+        row["ahead_behind"].is_object(),
+        "where the work stands was read: {row}"
+    );
+}
